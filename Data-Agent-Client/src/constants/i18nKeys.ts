@@ -973,6 +973,31 @@ export const I18N_KEYS = {
     DONE: 'settings.done',
   },
 
+  // SQL snippet management (DBX-style)
+  SQL_SNIPPET: {
+    TITLE: 'sql_snippet.title',
+    HINT: 'sql_snippet.hint',
+    ADD: 'sql_snippet.add',
+    NAME: 'sql_snippet.name',
+    NAME_PLACEHOLDER: 'sql_snippet.name_placeholder',
+    TRIGGER_KEY: 'sql_snippet.trigger_key',
+    TEMPLATE: 'sql_snippet.template',
+    STATUS: 'sql_snippet.status',
+    ACTIONS: 'sql_snippet.actions',
+    EDIT: 'sql_snippet.edit',
+    DELETE: 'sql_snippet.delete',
+    EDIT_TITLE: 'sql_snippet.edit_title',
+    DELETE_TITLE: 'sql_snippet.delete_title',
+    DELETE_DESCRIPTION: 'sql_snippet.delete_description',
+    DELETE_CONFIRM: 'sql_snippet.delete_confirm',
+    SAVE: 'sql_snippet.save',
+    CANCEL: 'sql_snippet.cancel',
+    EMPTY: 'sql_snippet.empty',
+    REQUIRED: 'sql_snippet.required',
+    SAVE_FAILED: 'sql_snippet.save_failed',
+    PLACEHOLDER_HINT: 'sql_snippet.placeholder_hint',
+  },
+
   // Workspace keys
   WORKSPACE: {
     STATEMENT_ANALYSIS_FAILED: 'workspace.statement_analysis_failed',

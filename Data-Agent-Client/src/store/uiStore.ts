@@ -9,6 +9,8 @@ export interface AiComposeRequest {
 interface UiState {
   isSettingsModalOpen: boolean;
   setSettingsModalOpen: (open: boolean) => void;
+  isSqlSnippetOpen: boolean;
+  setSqlSnippetOpen: (open: boolean) => void;
   aiComposeRequest: AiComposeRequest | null;
   requestAiCompose: (text: string) => void;
 }
@@ -18,6 +20,8 @@ let aiComposeSequence = 0;
 export const useUiStore = create<UiState>((set) => ({
   isSettingsModalOpen: false,
   setSettingsModalOpen: (open) => set({ isSettingsModalOpen: open }),
+  isSqlSnippetOpen: false,
+  setSqlSnippetOpen: (open) => set({ isSqlSnippetOpen: open }),
   aiComposeRequest: null,
   requestAiCompose: (text) =>
     set({ aiComposeRequest: { id: (aiComposeSequence += 1), text } }),

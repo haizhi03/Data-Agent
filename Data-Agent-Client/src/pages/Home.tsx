@@ -290,6 +290,7 @@ export default function Home() {
                                     <div className="flex-1 relative overflow-hidden">
                                         {activeTab?.type === 'file' ? (
                                             <MonacoEditor
+                                                key={activeTab.id}
                                                 ref={editorRef}
                                                 value={activeTab.content || ''}
                                                 diagnostics={diagnostics}
@@ -297,6 +298,7 @@ export default function Home() {
                                                     connectionId: sqlContext?.connectionId,
                                                     databaseName: sqlContext?.databaseName,
                                                     schemaName: sqlContext?.schemaName,
+                                                    dbType: connectionType?.id === sqlContext?.connectionId ? connectionType?.dbType : undefined,
                                                 }}
                                                 onChange={(val) => updateTabContent(activeTab.id, val || '')}
                                             />

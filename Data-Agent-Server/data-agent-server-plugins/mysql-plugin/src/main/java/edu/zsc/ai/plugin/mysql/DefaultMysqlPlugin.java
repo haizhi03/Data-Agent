@@ -8,11 +8,13 @@ import edu.zsc.ai.plugin.model.command.sql.SqlCommandRequest;
 import edu.zsc.ai.plugin.model.command.sql.SqlCommandResult;
 import edu.zsc.ai.plugin.model.db.TableRowValue;
 import edu.zsc.ai.plugin.model.metadata.*;
-import edu.zsc.ai.plugin.model.sql.SqlType;
-import edu.zsc.ai.plugin.model.sql.SqlValidationResult;
+import edu.zsc.ai.plugin.model.sql.*;
+import edu.zsc.ai.plugin.mysql.constant.MysqlKeywords;
 import edu.zsc.ai.plugin.mysql.executor.MySQLSqlExecutor;
 import edu.zsc.ai.plugin.mysql.manager.*;
+import edu.zsc.ai.plugin.mysql.parser.MySqlCompletionParser;
 import edu.zsc.ai.plugin.mysql.support.MysqlCapabilitySupport;
+import edu.zsc.ai.plugin.capability.MysqlIdentifierEscaper;
 import edu.zsc.ai.plugin.mysql.validator.MySqlSqlValidator;
 import edu.zsc.ai.plugin.mysql.validator.MySqlScriptAnalyzer;
 import edu.zsc.ai.plugin.model.sql.SqlScriptAnalysis;
@@ -21,11 +23,13 @@ import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 public abstract class DefaultMysqlPlugin extends AbstractDatabasePlugin
         implements ConnectionManager, CommandExecutor<SqlCommandRequest, SqlCommandResult>, DatabaseManager,
         TableManager, ViewManager, ColumnManager, IndexManager, ConstraintManager, TableStructureManager,
-        FunctionManager, ProcedureManager, TriggerManager, SqlSplitter, SqlValidator, SqlAnalyzer {
+        FunctionManager, ProcedureManager, TriggerManager, SqlSplitter, SqlValidator, SqlAnalyzer,
+        SqlCompleter, SqlIdentifierEscaper {
 
     private final ConnectionManager connectionManager = new MysqlConnectionManager(
             this::getDriverClassName,
@@ -442,5 +446,37 @@ public abstract class DefaultMysqlPlugin extends AbstractDatabasePlugin
     @Override
     public void deleteTrigger(Connection connection, String catalog, String schema, String triggerName) {
         triggerManager.deleteTrigger(connection, catalog, schema, triggerName);
+    }
+
+    // ========== SqlCompleter ==========
+
+    @Override
+    public CompletionContext analyzeCompletionContext(String sql, int cursorOffset) {
+        return MySqlCompletionParser.INSTANCE.analyze(sql, cursorOffset);
+    }
+
+    @Override
+    public List<String> completionKeywords() {
+        return MysqlKeywords.KEYWORDS;
+    }
+
+    @Override
+    public List<String> completionFunctions() {
+        return MysqlKeywords.FUNCTIONS;
+    }
+
+    @Override
+    public Set<String> reservedWords() {
+        return Set.copyOf(MysqlKeywords.KEYWORDS);
+    }
+
+    @Override
+    public String identifierInsertText(String name, boolean quoted) {
+        return MysqlIdentifierEscaper.getInstance().quoteIdentifier(name);
+    }
+
+    @Override
+    public List<CompletionFunction> functionTemplates() {
+        return MysqlKeywords.functionTemplates();
     }
 }

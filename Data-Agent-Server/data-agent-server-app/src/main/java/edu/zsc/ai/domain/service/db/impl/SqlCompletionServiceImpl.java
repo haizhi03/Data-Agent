@@ -5,6 +5,7 @@ import edu.zsc.ai.domain.model.dto.response.db.SqlCompletionItem;
 import edu.zsc.ai.domain.model.dto.response.db.SqlCompletionResponse;
 import edu.zsc.ai.domain.model.dto.response.db.SqlHoverResponse;
 import edu.zsc.ai.domain.model.dto.response.db.SqlSignatureHelpResponse;
+import edu.zsc.ai.domain.model.entity.db.SqlSnippet;
 import edu.zsc.ai.domain.service.db.*;
 import edu.zsc.ai.plugin.Plugin;
 import edu.zsc.ai.plugin.capability.SqlCompleter;
@@ -30,6 +31,7 @@ public class SqlCompletionServiceImpl implements SqlCompletionService {
     private final DbConnectionService dbConnectionService;
     private final ConnectionAccessService accessService;
     private final SqlCompletionMetadataCache cache;
+    private final SqlSnippetService sqlSnippetService;
 
     private SqlCompleter dialect(Long connectionId) {
         accessService.assertWorkbenchApiAllowed();
@@ -38,6 +40,11 @@ public class SqlCompletionServiceImpl implements SqlCompletionService {
         if (config == null) throw new IllegalArgumentException("Connection does not exist");
         Plugin plugin = DefaultPluginManager.getInstance().getPluginByDbTypeAndVersion(config.getDbType(), null);
         return plugin instanceof SqlCompleter completer ? completer : null;
+    }
+
+    private String dbTypeCode(Long connectionId) {
+        var config = dbConnectionService.getById(connectionId);
+        return config == null ? null : config.getDbType();
     }
 
     @Override
@@ -63,7 +70,7 @@ public class SqlCompletionServiceImpl implements SqlCompletionService {
                 }
             } catch (RuntimeException e) { log.debug("Completion environment unavailable: {}", e.getMessage()); }
         }
-        addStatic(completer, context, "", items, catalog.functions(), true);
+        addStatic(completer, context, "", items, catalog.functions(), true, dbTypeCode(db.connectionId()));
         var result = finish(items, context, Integer.MAX_VALUE);
         return new SqlCompletionResponse(result.items(), result.incomplete(), catalog.environment());
     }
@@ -86,7 +93,7 @@ public class SqlCompletionServiceImpl implements SqlCompletionService {
         CompletionContext context = completer.analyzeCompletionContext(sql, cursorOffset);
         if (context.scope() == CompletionScope.NONE) return new SqlCompletionResponse(List.of());
         List<SqlCompletionItem> items = new ArrayList<>();
-        addStatic(completer, context, sql, items);
+        addStatic(completer, context, sql, items, dbTypeCode(db.connectionId()));
         if (context.scope() != CompletionScope.KEYWORD && context.scope() != CompletionScope.VARIABLE) {
             try {
                 connectionService.openConnection(db);
@@ -96,7 +103,7 @@ public class SqlCompletionServiceImpl implements SqlCompletionService {
                     completer = connected;
                     context = completer.analyzeCompletionContext(sql, cursorOffset);
                     items.clear();
-                    addStatic(completer, context, sql, items);
+                    addStatic(completer, context, sql, items, dbTypeCode(db.connectionId()));
                 }
                 try (var borrowed = active.borrowConnection()) {
                     if (context.scope() == CompletionScope.COLUMN && context.expressionPosition() || context.scope() == CompletionScope.FUNCTION) {
@@ -174,12 +181,17 @@ public class SqlCompletionServiceImpl implements SqlCompletionService {
         }
     }
 
-    private static void addStatic(SqlCompleter dialect, CompletionContext context, String sql,
-                                  List<SqlCompletionItem> items) {
-        addStatic(dialect, context, sql, items, dialect.functionTemplates(), false);
+    private void addStatic(SqlCompleter dialect, CompletionContext context, String sql,
+                                  List<SqlCompletionItem> items, String dbTypeCode) {
+        addStatic(dialect, context, sql, items, dialect.functionTemplates(), false, dbTypeCode);
     }
-    private static void addStatic(SqlCompleter dialect, CompletionContext context, String sql,
+    private void addStatic(SqlCompleter dialect, CompletionContext context, String sql,
                                   List<SqlCompletionItem> items, List<CompletionFunction> functions, boolean dictionary) {
+        addStatic(dialect, context, sql, items, functions, dictionary, null);
+    }
+    private void addStatic(SqlCompleter dialect, CompletionContext context, String sql,
+                                  List<SqlCompletionItem> items, List<CompletionFunction> functions, boolean dictionary,
+                                  String dbTypeCode) {
         for (CompletionVariable variable : context.variables()) {
             if (context.scope() == CompletionScope.COLUMN || context.scope() == CompletionScope.PROCEDURAL || context.scope() == CompletionScope.VARIABLE)
                 items.add(item(variable.name().name(), "VARIABLE", dialect.identifierInsertText(variable.name().name(), variable.name().quoted()),
@@ -196,20 +208,48 @@ public class SqlCompletionServiceImpl implements SqlCompletionService {
         }
         addFunctions(context, sql, items, functions, dictionary);
         if (context.scope() == CompletionScope.KEYWORD && (dictionary || context.keywords().contains("SELECT"))) {
-            String[][] templates = {
-                    {"sel", "SELECT ${2:*}\nFROM ${1:table};", "Select data from a table"},
-                    {"selc", "SELECT COUNT(*)\nFROM ${1:table}\nWHERE ${2:condition};", "Select data from a table with a condition"},
-                    {"ins", "INSERT INTO ${1:table} (${2:columns})\nVALUES (${3:values});", "Insert data into a table"},
-                    {"upd", "UPDATE ${1:table}\nSET ${2:column} = ${3:value}\nWHERE ${4:condition};", "Update data in a table"},
-                    {"del", "DELETE FROM ${1:table}\nWHERE ${2:condition};", "Delete data from a table"}
-            };
-            for (String[] template : templates) items.add(item(template[0], "SNIPPET", template[1],
-                    template[2], context, "static", template[0], 90, template[2], true));
+            addSnippets(context, items, dbTypeCode);
         }
+    }
+    private void addSnippets(CompletionContext context, List<SqlCompletionItem> items, String dbTypeCode) {
+        List<SqlSnippet> snippets = currentUserSnippets(dbTypeCode);
+        for (SqlSnippet snippet : snippets) {
+            // DBX-style candidate: label is the trigger key, detail carries the SQL body
+            // preview, documentation carries the full template for the hover.
+            items.add(item(snippet.getTriggerKey(), "SNIPPET", snippet.getTemplate(),
+                    snippetPreview(snippet.getTemplate()), context, "static", snippet.getTriggerKey(), 90,
+                    snippetDocumentation(snippet), true));
+        }
+    }
+    private List<SqlSnippet> currentUserSnippets(String dbTypeCode) {
+        try {
+            return sqlSnippetService.effectiveSnippets(dbTypeCode);
+        } catch (RuntimeException e) {
+            // Completion must never fail on missing auth context; fall back to built-ins.
+            log.debug("SQL snippet lookup unavailable: {}", e.getMessage());
+            return sqlSnippetService.defaultSnippets(dbTypeCode);
+        }
+    }
+
+    /** Collapse a snippet template into a single-line preview for the candidate list.
+     *  The full body is kept (like DBX) so the suggestion widget shows it in full. */
+    private static String snippetPreview(String template) {
+        if (template == null) return "";
+        return template
+                .replaceAll("\\$\\{\\d+:([^}]*)}", "$1")
+                .replaceAll("\\$\\{\\d+}", "")
+                .replaceAll("\\s+", " ")
+                .trim();
+    }
+
+    private static String snippetDocumentation(SqlSnippet snippet) {
+        String name = snippet.getName() == null || snippet.getName().isBlank() ? "" : snippet.getName() + "\n";
+        return name + snippet.getTemplate();
     }
     private static void addFunctions(CompletionContext context, String sql, List<SqlCompletionItem> items,
                                      List<CompletionFunction> functions, boolean dictionary) {
         if (!dictionary && (context.quotedPrefix() || !(context.scope() == CompletionScope.FUNCTION
+                || context.scope() == CompletionScope.KEYWORD && context.clause().isEmpty()
                 || context.scope() == CompletionScope.COLUMN && context.expressionPosition()))) return;
         for (CompletionFunction function : functions) {
             boolean parentheses = followsParen(sql, context.replaceEnd());
@@ -508,18 +548,59 @@ public class SqlCompletionServiceImpl implements SqlCompletionService {
                 rank, documentation, snippet);
     }
     private static SqlCompletionResponse finish(List<SqlCompletionItem> items, CompletionContext context, int limit) {
+        String prefix = context.prefix();
         Map<List<Object>, SqlCompletionItem> unique = new LinkedHashMap<>();
         for (SqlCompletionItem value : items) {
-            String prefix = context.prefix();
-            String filter = context.quotedPrefix() ? value.filterText().substring(1, value.filterText().length()-1).replace("\"\"", "\"") : value.filterText();
-            boolean matches = context.quotedPrefix() ? filter.startsWith(prefix)
-                    : value.filterText().regionMatches(true, 0, prefix, 0, prefix.length());
-            if (matches) unique.putIfAbsent(List.of(value.kind(), value.insertText(),
+            // Quoted identifiers match exactly (case- and quote-sensitive); otherwise apply
+            // DBX-style multi-tier fuzzy matching so short prefixes surface keywords,
+            // functions and columns by substring / initials, not just by prefix.
+            String filter = context.quotedPrefix()
+                    ? value.filterText().substring(1, value.filterText().length()-1).replace("\"\"", "\"")
+                    : value.filterText();
+            int score = context.quotedPrefix() ? (filter.startsWith(prefix) ? 1 : -1) : fuzzyScore(value.filterText(), prefix);
+            if (score < 0) continue;
+            unique.putIfAbsent(List.of(value.kind(), value.insertText(),
                     Set.of("FUNCTION","PROCEDURE").contains(value.kind()) ? Objects.toString(value.detail(),"") : "",
                     value.replaceStart(), value.replaceEnd()), value);
         }
         List<SqlCompletionItem> sorted = unique.values().stream().sorted(Comparator.comparingInt(SqlCompletionItem::rank)
                 .thenComparing(SqlCompletionItem::label, String.CASE_INSENSITIVE_ORDER).thenComparing(SqlCompletionItem::insertText)).toList();
         return new SqlCompletionResponse(sorted.stream().limit(limit).toList(), sorted.size() > limit);
+    }
+
+    /**
+     * DBX-style multi-tier fuzzy match score. Returns -1 when nothing matches,
+     * otherwise a positive score where higher is a better match:
+     * exact (3000) > initials (2400) > prefix (2000) > substring (900).
+     *
+     * Deliberately omits out-of-order "fuzzy" matching: a short prefix like "d"
+     * still surfaces DELETE (prefix), DATE_ADD (prefix), MOD / RAND (substring)
+     * and multi-word initials, but never noisy cross-word subsequences such as
+     * "ali" matching LOCALTIMESTAMP.
+     */
+    private static int fuzzyScore(String candidate, String prefix) {
+        if (prefix == null || prefix.isEmpty()) return 1;
+        String c = candidate.toLowerCase(Locale.ROOT);
+        String p = prefix.toLowerCase(Locale.ROOT);
+        if (c.equals(p)) return 3000 - c.length();
+        if (c.startsWith(p)) return 2000 - c.length();
+        // Initials match: "cte" -> "common table expression" style multi-word labels.
+        String initials = initials(c);
+        if (!initials.isEmpty() && initials.startsWith(p)) return 2400 - c.length();
+        int substring = c.indexOf(p);
+        if (substring >= 0) return 900 - c.length();
+        return -1;
+    }
+
+    private static String initials(String candidate) {
+        StringBuilder out = new StringBuilder();
+        boolean boundary = true;
+        for (int i = 0; i < candidate.length(); i++) {
+            char ch = candidate.charAt(i);
+            boolean wordChar = Character.isLetterOrDigit(ch);
+            if (wordChar && boundary) out.append(ch);
+            boundary = !wordChar;
+        }
+        return out.toString();
     }
 }

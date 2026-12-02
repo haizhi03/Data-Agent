@@ -85,4 +85,6 @@ export const SqlPaths = {
   COMPLETION_INVALIDATE: '/db/sql/completion-invalidate',
   HOVER: '/db/sql/hover',
   SIGNATURE: '/db/sql/signature',
+  SQL_SNIPPET: '/db/sql-snippet',
+  SQL_SNIPPET_ENABLED: '/db/sql-snippet/enabled',
 } as const;
