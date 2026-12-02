@@ -50,7 +50,7 @@ public class ChatEventListener {
             aiMessageService.updateLastAiMessageTokenCount(conversationId, outputTokens);
         }
 
-        aiConversationService.updateTokenCount(conversationId, totalTokens);
+        aiConversationService.updateTokenCount(conversationId, event.getContextTokens());
         eventPublisher.publishEvent(new ConversationMemoryAutoWriteRequestedEvent(this, conversationId, event.getInvocationParameters()));
     }
 

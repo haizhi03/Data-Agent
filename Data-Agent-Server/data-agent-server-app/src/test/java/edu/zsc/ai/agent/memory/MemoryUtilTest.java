@@ -49,6 +49,22 @@ class MemoryUtilTest {
     }
 
     @Test
+    void stripInjectedWrapper_returnsOnlyOriginalInputFromRenderedRuntimeContext() {
+        String wrapped = """
+                <系统上下文 purpose="运行时环境">
+                今天：2026-11-12
+                </系统上下文>
+
+                <当前会话记忆>旧范围：staging_orders</当前会话记忆>
+
+                ---
+                当前用户原文（唯一当前任务事实与范围，优先于上述派生上下文）：
+                改用 orders""";
+
+        assertEquals("改用 orders", MemoryUtil.stripInjectedWrapper(wrapped));
+    }
+
+    @Test
     void stripInjectedWrapper_returnsOriginalTextWhenNoNewWrapperExists() {
         String wrapped = """
                 <memory_context>

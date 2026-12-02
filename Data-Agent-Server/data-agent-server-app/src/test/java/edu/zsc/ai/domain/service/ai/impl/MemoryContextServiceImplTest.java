@@ -94,4 +94,5 @@ class MemoryContextServiceImplTest {
         assertEquals("# Current Task\nDesign memory refactor", context.getCurrentConversationMemory());
         verify(memoryService).recordMemoryAccess(List.of(1L));
     }
+
 }

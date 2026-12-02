@@ -52,6 +52,40 @@ class MemoryRecallManagerTest {
         verify(queryPlanner).plan(context);
         verify(handlerChain).handle(userQuery);
         verify(handlerChain).handle(conversationQuery);
-        verify(postProcessor).process(eq(context), eq(List.of(userItem, conversationItem)));
+        verify(postProcessor).process(eq(context), eq(List.of(conversationItem, userItem)));
+    }    @Test
+    void semanticTimeoutReturnsPreferencesAndPreservesCallerContext() throws Exception {
+        var properties = new edu.zsc.ai.config.ai.MemoryProperties();
+        properties.getRetrieval().setTimeoutMillis(60);
+        var executor = java.util.concurrent.Executors.newSingleThreadExecutor();
+        var entered = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        var context = MemoryRecallContext.builder().conversationId(7L).queryText("player").build();
+        var semantic = new MemoryRecallQuery("semantic", "test", "USER", 7L, "player", null, null, 0D,
+                MemoryRecallMode.PROMPT, MemoryRecallQueryStrategy.SEMANTIC, 0);
+        var browse = new MemoryRecallQuery("preferences", "test", "USER", 7L, "player", "PREFERENCE", null, 0D,
+                MemoryRecallMode.PROMPT, MemoryRecallQueryStrategy.BROWSE, 1);
+        var preference = MemoryRecallItem.builder().id(1L).scope("USER").content("中文").build();
+        when(queryPlanner.plan(context)).thenReturn(List.of(semantic, browse));
+        when(handlerChain.handle(browse)).thenReturn(List.of(preference));
+        when(handlerChain.handle(semantic)).thenAnswer(call -> {
+            org.junit.jupiter.api.Assertions.assertEquals(42L, edu.zsc.ai.context.RequestContext.getUserId());
+            entered.countDown(); release.await(3, java.util.concurrent.TimeUnit.SECONDS); return List.of();
+        });
+        var manager = new MemoryRecallManager(queryPlanner, handlerChain, new MemoryRecallPostProcessor(), properties, executor);
+        edu.zsc.ai.context.RequestContext.set(edu.zsc.ai.context.RequestContextInfo.builder().userId(42L).conversationId(7L).build());
+        try {
+            long started = System.nanoTime();
+            var result = manager.recall(context);
+            long elapsed = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+            org.junit.jupiter.api.Assertions.assertTrue(elapsed < 1000, "A slow semantic request must not block foreground chat");
+            org.junit.jupiter.api.Assertions.assertEquals(List.of(1L), result.getItems().stream().map(MemoryRecallItem::getId).toList());
+            org.junit.jupiter.api.Assertions.assertTrue(entered.await(1, java.util.concurrent.TimeUnit.SECONDS));
+            org.junit.jupiter.api.Assertions.assertEquals(42L, edu.zsc.ai.context.RequestContext.getUserId());
+        } finally {
+            release.countDown(); executor.shutdownNow(); edu.zsc.ai.context.RequestContext.clear();
+        }
     }
+
+
 }

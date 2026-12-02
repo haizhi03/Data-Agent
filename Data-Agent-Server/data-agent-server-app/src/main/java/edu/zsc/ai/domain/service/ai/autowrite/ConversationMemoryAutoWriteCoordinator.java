@@ -3,6 +3,7 @@ package edu.zsc.ai.domain.service.ai.autowrite;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import edu.zsc.ai.domain.model.entity.ai.AiConversation;
 import edu.zsc.ai.domain.model.entity.ai.AiConversationMemoryCursor;
+import edu.zsc.ai.domain.model.entity.ai.AiMemory;
 import edu.zsc.ai.domain.model.entity.ai.StoredChatMessage;
 import edu.zsc.ai.domain.service.ai.AiConversationMemoryCursorService;
 import edu.zsc.ai.domain.service.ai.AiConversationService;
@@ -21,6 +22,7 @@ import org.springframework.stereotype.Component;
 import java.time.LocalDateTime;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -41,9 +43,6 @@ public class ConversationMemoryAutoWriteCoordinator {
      * counter to 0, meaning one throttled submit per extraction (interval=1 → every other completion).
      */
     private static final int EXTRACTION_INTERVAL = 1;
-    /** After this many consecutive failures, cursor is advanced to avoid blocking the pipeline. */
-    private static final int MAX_CONSECUTIVE_FAILURES = 5;
-    private static final int MAX_MEMORY_WRITER_ATTEMPTS = 3;
 
     private final AiMessageService aiMessageService;
     private final MemoryService memoryService;
@@ -123,78 +122,33 @@ public class ConversationMemoryAutoWriteCoordinator {
             log.info("[MemAutoWrite] Cursor state: conversationId={}, lastProcessedMessageId={}, lastProcessedAt={}",
                     conversationId, cursor.getLastProcessedMessageId(), cursor.getLastProcessedAt());
 
-            List<StoredChatMessage> newMessages = fetchNewMessages(conversationId, cursor);
-            log.info("[MemAutoWrite] Fetched new messages: conversationId={}, count={}", conversationId, newMessages.size());
-
-            if (newMessages.isEmpty()) {
-                log.info("[MemAutoWrite] No new messages, skipping: conversationId={}", conversationId);
-                return;
-            }
-
-            Long lastMessageId = newMessages.get(newMessages.size() - 1).getId();
-            log.debug("[MemAutoWrite] Message range: firstId={}, lastId={}", newMessages.get(0).getId(), lastMessageId);
-
-            if (memoryService.hasManualWritesSince(userId, conversationId, cursor.getLastProcessedAt())) {
-                log.info("[MemAutoWrite] Manual write detected, advancing cursor without extraction: conversationId={}, cursorTo={}",
-                        conversationId, lastMessageId);
-                advanceCursor(cursor, lastMessageId);
-                return;
-            }
-
-            boolean hasUserMessage = newMessages.stream()
-                    .anyMatch(m -> "USER".equals(m.getRole()));
-            if (!hasUserMessage) {
-                log.info("[MemAutoWrite] No USER messages in slice, advancing cursor: conversationId={}, cursorTo={}",
-                        conversationId, lastMessageId);
-                advanceCursor(cursor, lastMessageId);
-                return;
-            }
-
-            // Build context and call AI
-            MemoryWriteContext context = buildWriteContext(newMessages);
-            Long processedUpTo = context.lastMessageId();
-            log.info("[MemAutoWrite] Context built: conversationId={}, messagesForAI={}, existingMemories={}, truncated={}, processedUpTo={}",
-                    conversationId, context.newMessages().size(), context.existingMemories().size(),
-                    context.memoriesTruncated(), processedUpTo);
-
-            log.info("[MemAutoWrite] Calling memory writer agent: conversationId={}", conversationId);
-            long writerStartTime = System.currentTimeMillis();
-            Exception lastFailure = null;
-            boolean writerSucceeded = false;
-            for (int attempt = 1; attempt <= MAX_MEMORY_WRITER_ATTEMPTS; attempt++) {
-                try {
-                    memoryWriter.writeMemory(context, conversationId, userId);
-                    writerSucceeded = true;
-                    break;
-                } catch (Exception e) {
-                    lastFailure = e;
-                    log.warn("[MemAutoWrite] Memory writer failed (attempt {}/{}): conversationId={}, error={}",
-                            attempt, MAX_MEMORY_WRITER_ATTEMPTS, conversationId, e.getMessage());
+            List<StoredChatMessage> remaining = fetchNewMessages(conversationId, cursor);
+            while (true) {
+                List<StoredChatMessage> batch = ConversationMemoryBatchSelector.select(remaining, MAX_MESSAGES_PER_EXTRACTION);
+                if (batch.isEmpty()) {
+                    log.info("[MemAutoWrite] No closed evidence prefix; cursor retained: conversationId={} remaining={}", conversationId, remaining.size());
+                    return;
                 }
-                if (attempt < MAX_MEMORY_WRITER_ATTEMPTS) {
-                    try {
-                        Thread.sleep(50L * attempt);
-                    } catch (InterruptedException ie) {
-                        Thread.currentThread().interrupt();
-                        throw new RuntimeException(ie);
-                    }
-                }
+                var startedAt = LocalDateTime.now();
+                AiMemory working = memoryService.getConversationWorkingMemory(userId, conversationId);
+                Long processedUpTo = batch.get(batch.size() - 1).getId();
+                var commit = new edu.zsc.ai.domain.service.ai.model.MemoryBatchCommit(cursor.getId(),
+                        cursor.getLastProcessedMessageId(), processedUpTo,
+                        remaining.get(remaining.size() - 1).getId(),
+                        edu.zsc.ai.domain.service.ai.model.MemoryBatchCommit.hash(batch), startedAt);
+                MemoryWriteContext context = new MemoryWriteContext(batch, List.of(), false, 0, processedUpTo,
+                        working == null ? null : working.getUpdatedAt(), commit);
+                log.info("[MemAutoWrite] batch conversationId={} from={} to={} count={} backlog={}",
+                        conversationId, batch.get(0).getId(), processedUpTo, batch.size(), remaining.size());
+                // Writer commits memory and cursor together. A manual edit never advances this cursor.
+                memoryWriter.writeMemory(context, conversationId, userId);
+                cursor.setLastProcessedMessageId(processedUpTo); // local snapshot only, after successful commit
+                resetFailureCount(conversationId);
+                if (batch.size() == remaining.size()) break;
+                remaining = remaining.subList(batch.size(), remaining.size()); // drain the captured backlog without rereading it
             }
-            long writerElapsed = System.currentTimeMillis() - writerStartTime;
-
-            if (!writerSucceeded) {
-                log.error("[MemAutoWrite] Memory writer failed after {} attempts: conversationId={}, elapsedMs={}",
-                        MAX_MEMORY_WRITER_ATTEMPTS, conversationId, writerElapsed, lastFailure);
-                throw new RuntimeException("记忆写入 Agent 失败", lastFailure);
-            }
-
-            advanceCursor(cursor, processedUpTo);
-            log.info("[MemAutoWrite] Memory writer completed in {}ms and advanced cursor: conversationId={}, cursorTo={}",
-                    writerElapsed, conversationId, processedUpTo);
-
-            resetFailureCount(conversationId);
-            long totalElapsed = System.currentTimeMillis() - startTime;
-            log.info("[MemAutoWrite] --- doWrite SUCCESS --- conversationId={}, totalElapsedMs={}", conversationId, totalElapsed);
+            log.info("[MemAutoWrite] --- doWrite SUCCESS --- conversationId={}, totalElapsedMs={}",
+                    conversationId, System.currentTimeMillis() - startTime);
         } catch (Exception e) {
             long totalElapsed = System.currentTimeMillis() - startTime;
             log.error("[MemAutoWrite] --- doWrite FAILED --- conversationId={}, totalElapsedMs={}", conversationId, totalElapsed, e);
@@ -208,15 +162,6 @@ public class ConversationMemoryAutoWriteCoordinator {
                     conversationId, cursor.getLastProcessedMessageId());
         }
         return aiMessageService.getActiveMessagesForAutoWrite(conversationId);
-    }
-
-    private MemoryWriteContext buildWriteContext(List<StoredChatMessage> newMessages) {
-        // Cap messages to avoid oversized prompts on first-time or catch-up extractions
-        if (newMessages.size() > MAX_MESSAGES_PER_EXTRACTION) {
-            newMessages = newMessages.subList(
-                    newMessages.size() - MAX_MESSAGES_PER_EXTRACTION, newMessages.size());
-        }
-        return new MemoryWriteContext(newMessages, List.of(), false, 0);
     }
 
     private AiConversationMemoryCursor getOrCreateCursor(Long conversationId, Long userId) {
@@ -236,13 +181,6 @@ public class ConversationMemoryAutoWriteCoordinator {
         return cursor;
     }
 
-    private void advanceCursor(AiConversationMemoryCursor cursor, Long lastMessageId) {
-        cursor.setLastProcessedMessageId(lastMessageId);
-        cursor.setLastProcessedAt(LocalDateTime.now());
-        cursor.setUpdatedAt(LocalDateTime.now());
-        cursorService.updateById(cursor);
-    }
-
     private void resetFailureCount(Long conversationId) {
         AtomicInteger count = failureCounts.get(conversationId);
         if (count != null) {
@@ -253,27 +191,9 @@ public class ConversationMemoryAutoWriteCoordinator {
     private void handleFailure(Long conversationId) {
         AtomicInteger count = failureCounts.computeIfAbsent(conversationId, k -> new AtomicInteger(0));
         int failures = count.incrementAndGet();
-        log.warn(
-                "[MemAutoWrite] extraction_failure conversationId={} consecutiveFailures={} forceAdvanceThreshold={} failureStage=doWrite",
-                conversationId, failures, MAX_CONSECUTIVE_FAILURES);
-        if (failures >= MAX_CONSECUTIVE_FAILURES) {
-            log.warn("[MemAutoWrite] Force-advancing cursor after {} consecutive failures: conversationId={}",
-                    failures, conversationId);
-            try {
-                AiConversation conversation = aiConversationService.getById(conversationId);
-                if (conversation != null) {
-                    AiConversationMemoryCursor cursor = getOrCreateCursor(conversationId, conversation.getUserId());
-                    List<StoredChatMessage> messages = fetchNewMessages(conversationId, cursor);
-                    if (!messages.isEmpty()) {
-                        Long advanceTo = messages.get(messages.size() - 1).getId();
-                        advanceCursor(cursor, advanceTo);
-                        log.info("[MemAutoWrite] Force-advanced cursor: conversationId={}, cursorTo={}", conversationId, advanceTo);
-                    }
-                }
-            } catch (Exception ex) {
-                log.error("[MemAutoWrite] Failed to force-advance cursor: conversationId={}", conversationId, ex);
-            }
-            count.set(0);
-        }
+        // Failed generation must not mark unseen evidence as processed. A later completion
+        // can retry the retained slice; foreground chat is independent of this worker.
+        log.warn("[MemAutoWrite] extraction_failure conversationId={} consecutiveFailures={} cursorRetained=true",
+                conversationId, failures);
     }
 }

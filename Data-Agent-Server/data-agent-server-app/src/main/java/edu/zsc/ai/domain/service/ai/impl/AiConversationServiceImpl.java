@@ -21,7 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import cn.dev33.satoken.stp.StpUtil;
 import dev.langchain4j.data.message.ChatMessage;
-import dev.langchain4j.data.message.ChatMessageDeserializer;
+import edu.zsc.ai.domain.model.entity.ai.StoredChatMessageCodec;
 import edu.zsc.ai.common.converter.ai.StoredMessageToResponseConverter;
 import edu.zsc.ai.domain.model.dto.response.ai.ConversationMessageResponse;
 import edu.zsc.ai.domain.model.entity.ai.StoredChatMessage;
@@ -123,7 +123,7 @@ public class AiConversationServiceImpl extends ServiceImpl<AiConversationMapper,
         List<ConversationMessageResponse> result = new ArrayList<>(stored.size());
         for (StoredChatMessage s : stored) {
             try {
-                ChatMessage message = ChatMessageDeserializer.messageFromJson(s.getData());
+                ChatMessage message = StoredChatMessageCodec.deserialize(s.getData());
                 result.add(messageConverter.toResponse(s, message));
             } catch (Exception e) {
                 log.warn("Failed to deserialize message id={}, skipping", s.getId(), e);

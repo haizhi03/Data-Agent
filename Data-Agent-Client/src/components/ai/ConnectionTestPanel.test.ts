@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { ConnectionTestPanel } from './ConnectionTestPanel';
+import { ConnectionTestFeedback, ConnectionTestPanel } from './ConnectionTestPanel';
 import { connectionTestCode, connectionTestFailure } from '../../lib/connectionTest';
 import type { ConnectionInput, ModelProfile } from '../../types/modelManagement';
 import zh from '../../i18n/locales/zh.json';
@@ -19,6 +19,14 @@ function render(overrides: Partial<Parameters<typeof ConnectionTestPanel>[0]> = 
 }
 
 describe('test connection entry and safe feedback', () => {
+  it('shows distinct authorization failures and provider diagnostics', () => {
+    const markup = renderToStaticMarkup(createElement(ConnectionTestFeedback, { result: {
+      success: false, code: 'MODEL_ACCESS_DENIED', elapsedMs: 315, upstreamStatus: 403, upstreamCode: 'permission_denied_error',
+    } }));
+    expect(markup).toContain('codes.MODEL_ACCESS_DENIED');expect(markup).not.toContain('codes.MODEL_AUTH_FAILED');
+    expect(markup).toContain('403');expect(markup).toContain('permission_denied_error');
+    expect(zh.model_settings.connection_test.codes.MODEL_AUTH_FAILED).not.toContain('没有该模型的访问权限');
+  });
   it('shows an explicit non-submit action and explains missing key/model requirements', () => {
     const markup = render();
     expect(markup).toContain('connection_test.action');expect(markup).toContain('connection_test.required');

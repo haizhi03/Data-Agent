@@ -132,7 +132,7 @@ class UpdateMemoryToolTest {
                 InvocationParameters.from(Map.of()));
 
         assertFalse(result.isSuccess());
-        assertTrue(result.getMessage().contains("only available"));
+        assertTrue(result.getMessage().contains("只允许"));
     }
 
     @Test
@@ -192,6 +192,37 @@ class UpdateMemoryToolTest {
     }
 
     @Test
+    void memoryWriterPassesExpectedWorkingMemoryVersionToConditionalUpdate() {
+        AgentRequestContext.set(AgentRequestContextInfo.builder()
+                .agentType("memory-writer")
+                .agentMode("agent")
+                .build());
+        String expectedVersion = "2026-11-12T10:15:30.123";
+        when(memoryService.mutateAgentMemory(any())).thenReturn(MemoryWriteResult.builder()
+                .memory(AiMemory.builder().id(10L).build())
+                .action(MemoryToolActionEnum.UPDATED)
+                .build());
+
+        AgentToolResult result = tool.updateMemory(
+                MemoryOperationEnum.CREATE,
+                null,
+                MemoryScopeEnum.CONVERSATION,
+                MemoryTypeEnum.WORKFLOW_CONSTRAINT,
+                MemorySubTypeEnum.CONVERSATION_WORKING_MEMORY,
+                null,
+                "{\"currentTask\":{}}",
+                null,
+                InvocationParameters.from(Map.of(
+                        InvocationContextConstant.MEMORY_EXPECTED_UPDATED_AT, expectedVersion)));
+
+        assertTrue(result.isSuccess());
+        var request = org.mockito.ArgumentCaptor.forClass(
+                edu.zsc.ai.domain.model.dto.request.ai.MemoryMutationRequest.class);
+        verify(memoryService).mutateAgentMemory(request.capture());
+        assertEquals(expectedVersion, request.getValue().getExpectedWorkingMemoryUpdatedAt());
+    }
+
+    @Test
     void invocationParametersRestoreUserContextForUpdateMemory() {
         UpdateMemoryTool proxy = proxy(new UpdateMemoryTool(memoryService));
         when(memoryService.mutateAgentMemory(any())).thenAnswer(invocation -> {
@@ -246,11 +277,13 @@ class UpdateMemoryToolTest {
         assertNotNull(annotation);
 
         String joined = String.join("\n", annotation.value());
-        assertTrue(joined.contains("readMemory first"),
+        assertTrue(joined.contains("先调用 readMemory"),
                 "UpdateMemoryTool guidance should require readMemory before UPDATE or DELETE when memoryId is unknown");
         assertTrue(joined.contains("memoryId"),
                 "UpdateMemoryTool guidance should describe memoryId for targeted mutations");
-        assertTrue(joined.contains("exact identifiers"),
+        String contentGuidance = method.getParameters()[6]
+                .getAnnotation(dev.langchain4j.agent.tool.P.class).value();
+        assertTrue(contentGuidance.contains("精确标识"),
                 "UpdateMemoryTool guidance should require exact identifiers for concrete objects");
         assertFalse(joined.contains("chat2db_user"),
                 "UpdateMemoryTool guidance should not hardcode a specific object example");

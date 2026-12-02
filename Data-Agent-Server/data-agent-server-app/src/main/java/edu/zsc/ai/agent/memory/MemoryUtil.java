@@ -25,6 +25,9 @@ public final class MemoryUtil {
             Pattern.compile("^\\s*<(system_context|task|response_preferences|scope_hints|durable_facts|explicit_references)(?:\\s+[^>]*)?>");
     private static final Pattern LEGACY_WRAPPER_PREFIX =
             Pattern.compile("^\\s*<(user_memory|user_mention|system_context)(?:\\s+[^>]*)?>");
+    private static final String RUNTIME_CONTEXT_PREFIX = "<系统上下文 ";
+    private static final String CURRENT_USER_INPUT_MARKER =
+            "\n\n---\n当前用户原文（唯一当前任务事实与范围，优先于上述派生上下文）：\n";
 
     private MemoryUtil() {
     }
@@ -60,6 +63,12 @@ public final class MemoryUtil {
      */
     public static String stripInjectedWrapper(String content) {
         String trimmed = StringUtils.trimToEmpty(content);
+        if (trimmed.startsWith(RUNTIME_CONTEXT_PREFIX)) {
+            int originalInput = trimmed.indexOf(CURRENT_USER_INPUT_MARKER);
+            if (originalInput >= 0) {
+                return trimmed.substring(originalInput + CURRENT_USER_INPUT_MARKER.length());
+            }
+        }
         if (!looksLikeInjectedWrapper(trimmed)) {
             return content;
         }

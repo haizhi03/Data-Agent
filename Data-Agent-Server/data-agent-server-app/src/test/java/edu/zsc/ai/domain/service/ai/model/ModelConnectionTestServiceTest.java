@@ -186,6 +186,16 @@ class ModelConnectionTestServiceTest {
         mvc.perform(post("/api/ai/model-connections/test").contentType("application/json").content(ModelManagementJson.write(draft())))
                 .andExpect(status().isForbidden());verify(probe,times(2)).test(any(),anyString());
     }
+    @Test void returnsProviderStatusAndSafeTypeSoPermissionFailuresAreNotReportedAsInvalidKeys() throws Exception {
+        var mvc=MockMvcBuilders.standaloneSetup(new ModelManagementController(management,mock(ModelDiagnosticService.class),tests))
+                .setControllerAdvice(new ModelManagementErrorHandler()).build();
+        doThrow(new ModelIntegrationException("MODEL_ACCESS_DENIED",HttpStatus.BAD_GATEWAY,403,"permission_denied_error"))
+                .when(probe).test(any(),anyString());
+        mvc.perform(post("/api/ai/model-connections/test").contentType("application/json").content(ModelManagementJson.write(draft())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.code").value("MODEL_ACCESS_DENIED"))
+                .andExpect(jsonPath("$.data.upstreamStatus").value(403)).andExpect(jsonPath("$.data.upstreamCode").value("permission_denied_error"))
+                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("draft-fixture-key"))));
+    }
     private static void personal(long user){RequestContext.set(RequestContextInfo.builder().userId(user).workspaceType(WorkspaceTypeEnum.PERSONAL).build());}
     private static void organization(long user,long org){RequestContext.set(RequestContextInfo.builder().userId(user).workspaceType(WorkspaceTypeEnum.ORGANIZATION).orgId(org).build());}
 }

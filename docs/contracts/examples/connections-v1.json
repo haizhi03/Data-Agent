@@ -1,0 +1,23 @@
+{
+  "formatVersion": 1,
+  "revision": 1,
+  "nextConnectionId": 2,
+  "connections": [
+    {
+      "id": 1,
+      "version": 1,
+      "name": "Example ERP",
+      "dbType": "dm",
+      "host": "db.example.invalid",
+      "port": 5236,
+      "database": null,
+      "username": "example_reader",
+      "driverJarPath": "<installed-driver-path>",
+      "timeout": 30,
+      "properties": {},
+      "credentialRef": "local-credential:00000000-0000-4000-8000-000000000002",
+      "createdAt": "2026-10-26T00:00:00Z",
+      "updatedAt": "2026-10-26T00:00:00Z"
+    }
+  ]
+}

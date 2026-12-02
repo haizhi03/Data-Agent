@@ -16,6 +16,7 @@ public final class MemoryConverter {
                 .id(memory.getId())
                 .conversationId(memory.getConversationId())
                 .scope(memory.getScope())
+                .connectionId(memory.getConnectionId()).databaseName(memory.getDatabaseName()).schemaName(memory.getSchemaName())
                 .memoryType(memory.getMemoryType())
                 .subType(memory.getSubType())
                 .sourceType(memory.getSourceType())

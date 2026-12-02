@@ -34,6 +34,8 @@ public interface MemoryService extends IService<AiMemory> {
 
     AiMemory getByIdForCurrentUser(Long memoryId);
 
+    AiMemory getMemoryForCurrentDataScope(Long memoryId);
+
     AiMemory createManualMemory(MemoryCreateRequest request);
 
     AiMemory updateMemory(Long memoryId, MemoryUpdateRequest request);
@@ -51,6 +53,8 @@ public interface MemoryService extends IService<AiMemory> {
     List<MemorySummary> getEnabledMemorySummaries(Long userId);
 
     AiMemory getConversationWorkingMemory(Long userId, Long conversationId);
+
+    List<edu.zsc.ai.domain.model.entity.ai.StoredChatMessage> loadEvidenceMessages(List<Long> sourceMessageIds);
 
     boolean hasManualWritesSince(Long userId, Long conversationId, LocalDateTime since);
 }

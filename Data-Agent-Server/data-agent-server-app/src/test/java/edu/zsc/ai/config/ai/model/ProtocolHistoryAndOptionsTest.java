@@ -7,6 +7,7 @@ import dev.langchain4j.http.client.HttpClient;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.request.ToolChoice;
 import dev.langchain4j.model.chat.request.json.*;
+import dev.langchain4j.model.chat.response.ChatResponse;
 import edu.zsc.ai.common.converter.ai.StoredMessageToResponseConverter;
 import edu.zsc.ai.common.enums.org.WorkspaceTypeEnum;
 import edu.zsc.ai.domain.model.entity.ai.StoredChatMessage;
@@ -165,6 +166,57 @@ class ProtocolHistoryAndOptionsTest {
                 assertEquals("call-a", output.path("tool_use_id").asText()); assertTrue(output.path("is_error").asBoolean());
             }
         }
+    }
+
+    @Test void deepSeekSendsNestedThinkingAndEffortAndDropsTemperatureWhileThinking() {
+        var thinking = deepseek(ThinkingMode.ENABLED, "low", "deepseek-flash");
+        var enabled = configured(thinking);
+        assertEquals(Map.of("thinking", Map.of("type", "enabled")), enabled.customParameters());
+        assertEquals("low", enabled.reasoningEffort());assertNull(enabled.temperature());assertEquals(8192, enabled.maxOutputTokens());
+
+        var plain = deepseek(ThinkingMode.DISABLED, null, "deepseek-flash");
+        var disabled = configured(plain);
+        assertEquals(Map.of("thinking", Map.of("type", "disabled")), disabled.customParameters());
+        assertNull(disabled.reasoningEffort());assertEquals(0.3, disabled.temperature());
+    }
+
+    @Test void deepSeekReplaysItsOwnReasoningAcrossModelSwitchesButDropsForeignThinking() {
+        var config = deepseek(ThinkingMode.ENABLED, "high", "deepseek-flash");
+        var response = ChatResponse.builder().aiMessage(AiMessage.builder().text("ok").thinking("step").build()).build();
+        AiMessage captured = ProtocolHistory.capture(response, config).aiMessage();
+        assertNotNull(ProtocolStateCodec.read(captured));
+        assertSame(captured, ProtocolHistory.forTarget(List.of(captured), config).get(0));
+        // Switching the DeepSeek model (flash -> v4-pro) must preserve reasoning: it round-trips as
+        // reasoning_content and DeepSeek rejects history without it. Only the access/protocol scope gates replay.
+        AiMessage replayed = (AiMessage) ProtocolHistory.forTarget(List.of(captured),
+                deepseek(ThinkingMode.ENABLED, "high", "deepseek-v4-pro")).get(0);
+        assertEquals("step", replayed.thinking());
+        // Foreign (non-preserved) thinking is still stripped, and a thinking-mode switch still drops reasoning.
+        var foreign = deepseek(ThinkingMode.ENABLED, "high", "deepseek-flash");
+        AiMessage foreignCaptured = ProtocolHistory.capture(ChatResponse.builder()
+                .aiMessage(AiMessage.builder().text("ok").thinking("foreign step").build()).build(), foreign).aiMessage();
+        var anthropic = new ResolvedModelConfig("config", 1, "connection-anthropic", 1, new ModelAccessContext(1, WorkspaceTypeEnum.PERSONAL, 1),
+                "ANTHROPIC", ModelApiStyle.ANTHROPIC_MESSAGES, "fixture-model", "Fixture", URI.create("https://api.anthropic.com/"),
+                "env:FIXTURE_KEY", 1, "anthropic-tools-v1", "anthropic-messages-v1",
+                new ResolvedModelConfig.EffectiveOptions(ThinkingMode.DISABLED, null, null, 4096), 32768, 24000, true, Set.of());
+        assertNull(((AiMessage) ProtocolHistory.forTarget(List.of(foreignCaptured), anthropic).get(0)).thinking());
+        assertNull(((AiMessage) ProtocolHistory.forTarget(List.of(captured),
+                deepseek(ThinkingMode.DISABLED, null, "deepseek-v4-pro")).get(0)).thinking());
+    }
+
+    private static dev.langchain4j.model.openai.OpenAiChatRequestParameters configured(ResolvedModelConfig config) {
+        var builder = dev.langchain4j.model.openai.OpenAiChatRequestParameters.builder()
+                .temperature(config.options().temperature()).maxOutputTokens(config.options().maxOutputTokens());
+        OpenAiChatCompatibility.forConfig(config).configure(builder, config);
+        return builder.build();
+    }
+
+    private static ResolvedModelConfig deepseek(ThinkingMode mode, String effort, String modelId) {
+        return new ResolvedModelConfig("config", 1, "connection-deepseek", 1, new ModelAccessContext(1, WorkspaceTypeEnum.PERSONAL, 1),
+                "DEEPSEEK", ModelApiStyle.OPENAI_CHAT_COMPLETIONS, modelId, "DeepSeek", URI.create("https://api.deepseek.com/"),
+                "env:FIXTURE_KEY", 1, "deepseek-thinking-tools-v1", "deepseek-chat-v1",
+                new ResolvedModelConfig.EffectiveOptions(mode, null, mode == ThinkingMode.DISABLED ? 0.3 : null, 8192, effort),
+                1_000_000, 700_000, true, Set.of());
     }
 
     private static AiMessage decode(ResolvedModelConfig config, ArrayNode blocks) {

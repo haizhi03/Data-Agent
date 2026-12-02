@@ -1,0 +1,45 @@
+{
+  "head": "b4968942b00dd71b583a5adf51b52bd0763dcf2a",
+  "tests": [
+    {
+      "test": "incompleteMetadataMustNotProduceSame",
+      "result": "failed",
+      "message": "expected: <READ_ERROR> but was: <SAME>"
+    },
+    {
+      "test": "quotedWhitespaceInCheckMustRemainSignificant",
+      "result": "failed",
+      "message": "expected: <DIFFERENT> but was: <SAME>"
+    },
+    {
+      "test": "foreignKeyMustCompareTheReferencedNamespace",
+      "result": "failed",
+      "message": "expected: <DIFFERENT> but was: <SAME>"
+    },
+    {
+      "test": "compositePrimaryKeyMustUseDeclaredKeyOrder",
+      "result": "failed",
+      "message": "expected: <DIFFERENT> but was: <SAME>"
+    },
+    {
+      "test": "emptyStringDefaultMustDifferFromNoDefault",
+      "result": "failed",
+      "message": "expected: <DIFFERENT> but was: <SAME>"
+    },
+    {
+      "test": "disabledConstraintMustDifferFromEnabledConstraint",
+      "result": "failed",
+      "message": "expected: <DIFFERENT> but was: <SAME>"
+    },
+    {
+      "test": "distinctCaseSensitiveTablesMustNotBeSilentlyDropped",
+      "result": "failed",
+      "message": "expected: <2> but was: <1>"
+    },
+    {
+      "test": "orgCommonMustNotBypassWorkbenchRestrictionThroughSchemaCompare",
+      "result": "failed",
+      "message": "Expected edu.zsc.ai.domain.exception.BusinessException to be thrown, but nothing was thrown."
+    }
+  ]
+}

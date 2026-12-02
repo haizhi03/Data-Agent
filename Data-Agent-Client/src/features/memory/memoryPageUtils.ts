@@ -62,6 +62,9 @@ export const defaultFilterFormState: FilterFormState = {
 
 export const createEmptyMemoryFormState = (): MemoryFormState => ({
   conversationId: '',
+  connectionId: '',
+  databaseName: '',
+  schemaName: '',
   memoryType: MEMORY_DEFAULT_TYPE,
   subType: getDefaultMemorySubtype(MEMORY_DEFAULT_TYPE),
   scope: MEMORY_DEFAULT_MANUAL_SCOPE,
@@ -141,6 +144,9 @@ export const buildFilterParams = (form: FilterFormState, size: number): MemoryLi
 
 export const mapMemoryToFormState = (memory: Memory): MemoryFormState => ({
   conversationId: memory.conversationId == null ? '' : String(memory.conversationId),
+  connectionId: memory.connectionId == null ? '' : String(memory.connectionId),
+  databaseName: memory.databaseName ?? '',
+  schemaName: memory.schemaName ?? '',
   memoryType: memory.memoryType || MEMORY_DEFAULT_TYPE,
   subType: memory.subType || '',
   scope: memory.scope || MEMORY_DEFAULT_MANUAL_SCOPE,
@@ -152,6 +158,10 @@ export const mapMemoryToFormState = (memory: Memory): MemoryFormState => ({
 
 export const buildMemoryPayload = (form: MemoryFormState): MemoryCreateRequest => ({
   conversationId: form.conversationId.trim() ? Number(form.conversationId.trim()) : undefined,
+  clearDataScope: form.memoryType === 'PREFERENCE' || !form.connectionId.trim(),
+  connectionId: form.memoryType === 'PREFERENCE' || !form.connectionId.trim() ? undefined : Number(form.connectionId),
+  databaseName: form.memoryType === 'PREFERENCE' ? undefined : form.databaseName.trim(),
+  schemaName: form.memoryType === 'PREFERENCE' ? undefined : form.schemaName.trim(),
   memoryType: form.memoryType,
   subType: form.subType || undefined,
   scope: form.scope,
@@ -185,6 +195,15 @@ export const validateMemoryForm = (
     errors.conversationId = t(I18N_KEYS.MEMORY_PAGE.VALIDATION_CONVERSATION);
   }
 
+  if (form.memoryType !== 'PREFERENCE') {
+    const id = Number(form.connectionId);
+    if (form.connectionId.trim() && (!Number.isSafeInteger(id) || id <= 0)) {
+      errors.connectionId = t('memoryPage.invalidDataConnection', { defaultValue: '连接 ID 必须是正整数' });
+    }
+    if (!form.connectionId.trim() && (form.databaseName.trim() || form.schemaName.trim())) {
+      errors.connectionId = t('memoryPage.dataConnectionRequired', { defaultValue: '绑定数据库或 Schema 时，需要指定连接 ID' });
+    }
+  }
   return errors;
 };
 

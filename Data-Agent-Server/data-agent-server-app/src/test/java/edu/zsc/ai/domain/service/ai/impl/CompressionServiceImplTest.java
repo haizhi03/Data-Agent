@@ -28,6 +28,7 @@ class CompressionServiceImplTest {
     private ChatModel mockChatModel;
     private CompressionServiceImpl compressionService;
     private AiModelCatalog aiModelCatalog;
+    private edu.zsc.ai.config.ai.model.ModelRuntime modelRuntime;
 
     @BeforeEach
     void setUp() {
@@ -38,8 +39,8 @@ class CompressionServiceImplTest {
         Map<String, ChatModel> chatModelsByName = Map.of(
                 aiModelCatalog.compressionModelName(), mockChatModel
         );
-        compressionService = new CompressionServiceImpl(aiModelCatalog, chatModelsByName,
-                mock(edu.zsc.ai.config.ai.model.ModelRuntime.class));
+        modelRuntime = mock(edu.zsc.ai.config.ai.model.ModelRuntime.class);
+        compressionService = new CompressionServiceImpl(aiModelCatalog, chatModelsByName, modelRuntime);
     }
 
     @Test
@@ -485,7 +486,20 @@ class CompressionServiceImplTest {
 
     @Test
     void compress_promptContainsAllCompressionRuleSections() {
-        stubModelResponse("summary");
+        stubModelResponse("""
+                <summary>
+                ## Current handoff
+                - 任务：test
+                - 阶段：回答
+                - 范围：未知
+                - 已验证事实：无
+                - 可复用 SQL：无
+                - 用户确认：无
+                - 写操作状态：不需要
+                - 阻塞：无
+                - 下一步：回答
+                </summary>
+                """);
 
         List<ChatMessage> messages = List.of(
                 UserMessage.from("test"),
@@ -519,10 +533,9 @@ class CompressionServiceImplTest {
                 "Missing stage contract");
         assertTrue(prompt.contains("写操作状态：[不需要|需要确认|已确认待执行|已执行|失败]"),
                 "Missing write confirmation contract");
-        assertTrue(prompt.contains("Previously compacted context"),
-                "Missing previous compaction output section");
-        assertTrue(prompt.contains("Newly compacted context"),
-                "Missing newly compacted output section");
+        assertTrue(prompt.contains("上一份有效摘要"), "Missing previous summary input section");
+        assertTrue(prompt.contains("本次新增已闭合历史"), "Missing new closed history input section");
+        assertTrue(prompt.contains("输出一份合并后的最新摘要"), "Missing single merged summary contract");
         assertTrue(prompt.contains("compaction context 或 previous summary"),
                 "Missing second-pass compaction semantics");
         assertTrue(prompt.contains("不要把旧摘要当成新的用户目标"),
@@ -547,5 +560,105 @@ class CompressionServiceImplTest {
         assertTrue(prompt.contains("<范围提示>"), "Missing current scope wrapper discard rule");
         assertTrue(prompt.contains("<任务>"), "Missing current task wrapper discard rule");
         assertTrue(prompt.contains("<memory_context>"), "Missing legacy wrapper discard rule");
+    }
+
+    @Test
+    void compress_previousSummaryAndNewClosedHistoryAreSentTogetherForOneMergedResult() {
+        String merged = """
+                <summary>
+                ## Current handoff
+                - 任务：latest goal
+                - 阶段：执行
+                - 范围：new-schema
+                - 已验证事实：new fact
+                - 可复用 SQL：SELECT 1
+                - 用户确认：无
+                - 写操作状态：不需要
+                - 阻塞：none
+                - 下一步：continue
+                </summary>
+                """;
+        stubModelResponse(merged);
+
+        CompressionResult result = compressionService.compress(
+                List.of(UserMessage.from("new correction")), "old summary with obsolete scope");
+
+        assertEquals(merged, result.summary());
+        String prompt = capturePromptText();
+        assertTrue(prompt.contains("old summary with obsolete scope"));
+        assertTrue(prompt.contains("new correction"));
+        assertTrue(prompt.contains("上一份有效摘要"));
+        assertTrue(prompt.contains("本次新增已闭合历史"));
+    }
+
+    @Test
+    void compress_rejectsEmptyMalformedDuplicateAndTruncatedSummaries() {
+        for (String invalid : List.of("", "plain text", "<summary>one</summary> trailing",
+                "<summary>one</summary><summary>two</summary>")) {
+            stubModelResponse(invalid);
+            ModelIntegrationExceptionWithReason.assertReason("COMPRESSION_OUTPUT_INVALID",
+                    assertThrows(edu.zsc.ai.config.ai.model.ModelIntegrationException.class,
+                            () -> compressionService.compress(List.of(UserMessage.from("history")))));
+        }
+
+        ChatResponse truncated = mock(ChatResponse.class);
+        when(truncated.aiMessage()).thenReturn(AiMessage.from("<summary>incomplete"));
+        when(truncated.finishReason()).thenReturn(dev.langchain4j.model.output.FinishReason.LENGTH);
+        when(mockChatModel.chat(any(ChatRequest.class))).thenReturn(truncated);
+        ModelIntegrationExceptionWithReason.assertReason("COMPRESSION_OUTPUT_INCOMPLETE",
+                assertThrows(edu.zsc.ai.config.ai.model.ModelIntegrationException.class,
+                        () -> compressionService.compress(List.of(UserMessage.from("history")))));
+    }
+
+    @Test
+    void compress_cancellationBeforeAndAfterModelCallNeverReturnsSuccessfulSummary() {
+        edu.zsc.ai.config.ai.model.ModelRunSnapshot run =
+                new edu.zsc.ai.config.ai.model.ModelRunSnapshot(Map.of(), 64);
+        when(modelRuntime.enabled()).thenReturn(true);
+        when(modelRuntime.currentRun()).thenReturn(run);
+        run.cancel();
+
+        ModelIntegrationExceptionWithReason.assertReason("AGENT_RUN_CANCELLED",
+                assertThrows(edu.zsc.ai.config.ai.model.ModelIntegrationException.class,
+                        () -> compressionService.compress(List.of(UserMessage.from("history")))));
+        verifyNoInteractions(mockChatModel);
+
+        edu.zsc.ai.config.ai.model.ModelRunSnapshot secondRun =
+                new edu.zsc.ai.config.ai.model.ModelRunSnapshot(Map.of(), 64);
+        when(modelRuntime.currentRun()).thenReturn(secondRun);
+        when(modelRuntime.chat(edu.zsc.ai.config.ai.model.ModelPurpose.COMPRESSION)).thenReturn(mockChatModel);
+        ChatResponse response = mock(ChatResponse.class);
+        when(response.aiMessage()).thenReturn(AiMessage.from("<summary>ignored</summary>"));
+        when(mockChatModel.chat(any(ChatRequest.class))).thenAnswer(invocation -> {
+            secondRun.cancel();
+            return response;
+        });
+
+        ModelIntegrationExceptionWithReason.assertReason("AGENT_RUN_CANCELLED",
+                assertThrows(edu.zsc.ai.config.ai.model.ModelIntegrationException.class,
+                        () -> compressionService.compress(List.of(UserMessage.from("history")))));
+    }
+
+    @Test
+    void compressionInputHasIndependentHardBudgetAndOutputReserve() {
+        edu.zsc.ai.config.ai.model.ResolvedModelConfig compressionModel =
+                mock(edu.zsc.ai.config.ai.model.ResolvedModelConfig.class);
+        when(compressionModel.maxContextTokens()).thenReturn(500);
+        edu.zsc.ai.config.ai.model.ModelRunSnapshot run = new edu.zsc.ai.config.ai.model.ModelRunSnapshot(
+                Map.of(edu.zsc.ai.config.ai.model.ModelPurpose.COMPRESSION, compressionModel), 64);
+        when(modelRuntime.enabled()).thenReturn(true);
+        when(modelRuntime.currentRun()).thenReturn(run);
+        when(modelRuntime.chat(edu.zsc.ai.config.ai.model.ModelPurpose.COMPRESSION)).thenReturn(mockChatModel);
+
+        ModelIntegrationExceptionWithReason.assertReason("CONTEXT_WINDOW_EXCEEDED",
+                assertThrows(edu.zsc.ai.config.ai.model.ModelIntegrationException.class,
+                        () -> compressionService.compress(List.of(UserMessage.from("历史".repeat(2_000))))));
+        verifyNoInteractions(mockChatModel);
+    }
+
+    private static final class ModelIntegrationExceptionWithReason {
+        private static void assertReason(String expected, edu.zsc.ai.config.ai.model.ModelIntegrationException error) {
+            assertEquals(expected, error.getReason());
+        }
     }
 }

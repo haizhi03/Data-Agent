@@ -81,13 +81,10 @@ final class PolicyHttpClientBuilder implements HttpClientBuilder {
             }
             private void check(Response r) {
                 if (!r.isSuccessful()) {
-                    String code = switch (r.code()) {
-                        case 401, 403 -> "MODEL_AUTH_FAILED";
-                        case 429 -> "MODEL_RATE_LIMITED";
-                        case 408, 504 -> "MODEL_UPSTREAM_TIMEOUT";
-                        default -> "MODEL_PROTOCOL_ERROR";
-                    };
-                    throw new ModelIntegrationException(code, HttpStatus.BAD_GATEWAY);
+                    String body=null;
+                    try { body=r.peekBody(32L*1024).string(); }
+                    catch(IOException ignored) { /* HTTP status remains available if the body cannot be read. */ }
+                    throw ProtocolErrors.http(r.code(),body);
                 }
             }
             private ModelIntegrationException failure() {

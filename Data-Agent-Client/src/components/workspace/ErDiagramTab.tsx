@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Background,
@@ -34,54 +33,48 @@ import { renderErDiagramJson, toErDiagramDocument } from './erDiagramDocument';
 import { renderErDiagramMermaid } from './erDiagramMermaid';
 import { renderErDiagramPdf } from './erDiagramPdf';
 import { vectorTablesFromNodes } from './erDiagramVectorSvg';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '../ui/DropdownMenu';
+import { ErDiagramFocusActions, ErDiagramRelationStatus } from './ErDiagramFocusBar';
+import { ErDiagramToolbar, type ErDiagramToolbarExport } from './ErDiagramToolbar';
 import { ErRelationEdgeView } from './ErDiagramEdge';
 import { ErTableNode, type ErTableNodeType } from './ErDiagramNode';
 import { ErDiagramMiniMap } from './ErDiagramMiniMap';
 import { ErDiagramTableDialog } from './ErDiagramTableDialog';
 import { ErDiagramZoomBar } from './ErDiagramZoomBar';
-import { buildDiagramEdges, ER_ROSE, ER_VIOLET, type ErRelationEdge } from './erDiagramEdges';
+import { buildDiagramEdges, type ErRelationEdge } from './erDiagramEdges';
 import { ErDiagramInteractionContext, ErDiagramRectsContext } from './erDiagramInteraction';
 import {
   CARD_WIDTH,
   ER_MAX_ZOOM,
-  ER_MIN_ZOOM,
   cardHeight,
   clearStoredLayout,
   shiftCardsForResize,
   hasStoredLayout,
-  layoutBounds,
   layoutDiagram,
   layoutStorageKey,
   mergeStoredPositions,
   readStoredLayout,
   toNodeId,
-  viewportForDiagram,
   writeStoredLayout,
   type LayoutPoint,
 } from './erDiagramLayout';
 import {
-  cardinalityLabel,
   collapseJunctions,
   columnKey,
-  filterTablesByName,
+  filterTablesByIds,
   junctionTableId,
+  matchingTableIds,
   relationFromId,
-  relationMapping,
   relationToId,
   relationTouches,
   sideColumns,
   tableId,
-  viaTableName,
   type ColumnFocus,
-  type EndMark,
 } from './erDiagramRelations';
 import type { DiagramRect } from './erDiagramRoute';
+import { toFocusPayload } from './erDiagramFocus';
+import { useErDiagramFocus, useErDiagramSelection } from './useErDiagramSelection';
+import { useErDiagramViewport } from './useErDiagramViewport';
+import { useErQueryFocusStore } from '../../store/erQueryFocusStore';
 import {
   DEFAULT_ER_TABLE_CHOICE,
   erDiagramLimitNotice,
@@ -95,24 +88,6 @@ const EMPTY_TABLE_NAMES: string[] = [];
 const nodeTypes = { erTable: ErTableNode };
 const edgeTypes = { er: ErRelationEdgeView };
 
-function LegendSample({ mark, label, color, dashed }: { mark?: EndMark; label: string; color?: string; dashed?: boolean }) {
-  const stroke = color ?? 'currentColor';
-  return (
-    <span className="inline-flex items-center gap-1">
-      <svg width="26" height="12" aria-hidden="true">
-        {mark === 'many' ? (
-          <path d="M1 6 L8 1 M1 6 H25 M1 6 L8 11" fill="none" stroke={stroke} strokeWidth="1.4" strokeDasharray={dashed ? '3 2' : undefined} />
-        ) : mark === 'one' ? (
-          <path d="M2 1 V11 M6 6 H25" fill="none" stroke={stroke} strokeWidth="1.4" />
-        ) : (
-          <path d="M1 6 H25" fill="none" stroke={stroke} strokeWidth="1.4" strokeDasharray="3 2" />
-        )}
-      </svg>
-      <span>{label}</span>
-    </span>
-  );
-}
-
 interface ErDiagramTabProps {
   metadata: ErDiagramTabMetadata;
 }
@@ -124,7 +99,12 @@ function tableLocation(table: ErTable, metadata: ErDiagramTabMetadata) {
   };
 }
 
-function toFlowNodes(tables: ErTable[], points: LayoutPoint[], previous: ErTableNodeType[] = []): ErTableNodeType[] {
+function toFlowNodes(
+  tables: ErTable[],
+  points: LayoutPoint[],
+  previous: ErTableNodeType[] = [],
+  selectedIds: ReadonlySet<string> = new Set(),
+): ErTableNodeType[] {
   const byId = new Map(points.map((point) => [point.id, point]));
   const expandedIds = new Set(previous.filter((node) => node.data.expanded).map((node) => node.id));
   return tables.map((table) => {
@@ -139,7 +119,8 @@ function toFlowNodes(tables: ErTable[], points: LayoutPoint[], previous: ErTable
       height: cardHeight(table.columns.length, expanded),
       data: { table, expanded },
       dragHandle: '.er-drag-handle',
-      selectable: false,
+      selectable: true,
+      selected: selectedIds.has(id),
       deletable: false,
     };
   });
@@ -153,6 +134,14 @@ export function ErDiagramTab({ metadata }: ErDiagramTabProps) {
   );
 }
 
+function markEdgesOutsideSearch(edges: ErRelationEdge[], soughtNodeIds: ReadonlySet<string> | null) {
+  if (!soughtNodeIds) return edges;
+  return edges.map((edge) => {
+    if (!edge.data || soughtNodeIds.has(edge.source) || soughtNodeIds.has(edge.target)) return edge;
+    return { ...edge, data: { ...edge.data, dimmed: true } };
+  });
+}
+
 function ErDiagramCanvas({ metadata }: ErDiagramTabProps) {
   const { t } = useTranslation();
   const { theme } = useTheme();
@@ -163,14 +152,13 @@ function ErDiagramCanvas({ metadata }: ErDiagramTabProps) {
   const updateTabMetadata = useWorkspaceStore((state) => state.updateTabMetadata);
   const switchTab = useWorkspaceStore((state) => state.switchTab);
   const tableDblClickConsoleTarget = useWorkspaceStore((state) => state.tableDblClickConsoleTarget);
-  const { getNodes, setViewport } = useReactFlow();
+  const { getNodes } = useReactFlow();
   const [diagram, setDiagram] = useState<ErDiagram | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [hover, setHoverState] = useState<ColumnFocus | null>(null);
   const [pinned, setPinned] = useState<ColumnFocus | null>(null);
   const [collapseJunctionTables, setCollapseJunctionTables] = useState(false);
-  const [showAllLines, setShowAllLines] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [layouting, setLayouting] = useState(false);
   const [hasCustomLayout, setHasCustomLayout] = useState(false);
@@ -184,15 +172,30 @@ function ErDiagramCanvas({ metadata }: ErDiagramTabProps) {
   const [catalogNamesError, setCatalogNamesError] = useState('');
   const [nodes, setNodes, onNodesChange] = useNodesState<ErTableNodeType>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<ErRelationEdge>([]);
+  const {
+    selectedNodeIds,
+    setSelectedNodeIds,
+    selectedNodeIdsRef,
+    onlyTableIds,
+    setOnlyTableIds,
+    onlyTableKey,
+    pinnedLinks,
+    setPinnedLinks,
+    showAllLines,
+    setShowAllLines,
+    modifySelection,
+    selectAllTables,
+    hidePinnedRelation,
+    clearPinnedLinks,
+    showOnlySelected,
+    showAllTables,
+  } = useErDiagramSelection(nodes, setNodes);
   const draggingRef = useRef(false);
-  const flowRef = useRef<HTMLDivElement>(null);
   const requestId = useRef(0);
   const loadToken = useRef(0);
   const catalogGeneration = useRef(0);
   const catalogRequestStarted = useRef(false);
-  const framedToken = useRef(-1);
-  const [layoutVersion, setLayoutVersion] = useState(0);
-  const [frameReady, setFrameReady] = useState(false);
+  const layoutCause = useRef({ collapse: collapseJunctionTables, diagram, only: '' });
   const storageKey = layoutStorageKey(metadata.connectionId, metadata.catalog, metadata.schema);
 
   useEffect(() => () => { requestId.current += 1; }, []);
@@ -306,10 +309,25 @@ function ErDiagramCanvas({ metadata }: ErDiagramTabProps) {
     () => (diagram ? collapseJunctions(diagram, collapseJunctionTables) : null),
     [collapseJunctionTables, diagram],
   );
-  const shown = useMemo(
-    () => (collapsed ? filterTablesByName(collapsed, tableNameFilter, exactTableFilter) : null),
+  const shown = useMemo(() => {
+    if (!collapsed) return null;
+    if (!onlyTableIds || onlyTableIds.length === 0) return collapsed;
+    return filterTablesByIds(collapsed, new Set(onlyTableIds));
+  }, [collapsed, onlyTableIds]);
+  const nameMatchIds = useMemo(
+    () => (collapsed ? matchingTableIds(collapsed, tableNameFilter, exactTableFilter) : null),
     [collapsed, exactTableFilter, tableNameFilter],
   );
+  const showCanvas = !error && !!shown && shown.tables.length > 0;
+  const {
+    flowRef,
+    frameFocusRef,
+    frameReady,
+    minZoom,
+    translateExtent,
+    fitToWindow,
+    requestFrame,
+  } = useErDiagramViewport(nodes, layouting, showCanvas);
 
   useEffect(() => {
     const visible = new Set(shown?.tables.map((table) => tableId(table)) ?? []);
@@ -331,15 +349,20 @@ function ErDiagramCanvas({ metadata }: ErDiagramTabProps) {
       if (token !== requestId.current) return;
       const stored = useStored ? readStoredLayout(storageKey) : null;
       setHasCustomLayout(persist || hasStoredLayout(stored));
-      setNodes(toFlowNodes(next.tables, mergeStoredPositions(points, stored), previous));
+      setNodes(toFlowNodes(
+        next.tables,
+        mergeStoredPositions(points, stored),
+        previous,
+        new Set(selectedNodeIdsRef.current),
+      ));
       if (persist) {
         writeStoredLayout(storageKey, Object.fromEntries(points.map((point) => [point.id, { x: point.x, y: point.y }])));
       }
-      if (frame) setLayoutVersion((version) => version + 1);
+      if (frame) requestFrame();
     }).finally(() => {
       if (token === requestId.current) setLayouting(false);
     });
-  }, [getNodes, setNodes, storageKey]);
+  }, [getNodes, requestFrame, setNodes, storageKey]);
 
   const toggleExpanded = useCallback((nodeId: string) => {
     if (layouting || exporting) return;
@@ -378,14 +401,32 @@ function ErDiagramCanvas({ metadata }: ErDiagramTabProps) {
   }, [exporting, getNodes, layouting, setNodes, storageKey]);
 
   useEffect(() => {
+    const previous = layoutCause.current;
+    if (previous.diagram !== diagram && previous.only !== '') {
+      layoutCause.current = { collapse: collapseJunctionTables, diagram, only: '' };
+      setOnlyTableIds(null);
+      return;
+    }
+    const sameDiagram = previous.diagram === diagram;
+    const onlyFolding = sameDiagram
+      && previous.collapse !== collapseJunctionTables
+      && previous.only === onlyTableKey;
+    const enteringOnly = sameDiagram && previous.only === '' && onlyTableKey !== '';
+    const changingOnly = sameDiagram && previous.only !== '' && onlyTableKey !== '' && previous.only !== onlyTableKey;
+    const leavingOnly = sameDiagram && previous.only !== '' && onlyTableKey === '';
+    if (enteringOnly || changingOnly || leavingOnly) setShowAllLines(false);
+    frameFocusRef.current = leavingOnly
+      ? new Set(previous.only.split('\n').filter(Boolean).map((id) => toNodeId(id)))
+      : null;
+    layoutCause.current = { collapse: collapseJunctionTables, diagram, only: onlyTableKey };
     if (!shown || shown.tables.length === 0) {
       requestId.current += 1;
       setNodes([]);
       setLayouting(false);
       return;
     }
-    void placeNodes(shown, true);
-  }, [placeNodes, setNodes, shown]);
+    void placeNodes(shown, !enteringOnly && !changingOnly, undefined, false, !onlyFolding);
+  }, [collapseJunctionTables, diagram, onlyTableKey, placeNodes, setNodes, shown]);
 
   const linkedColumns = useMemo(() => {
     const linked = new Set<string>();
@@ -410,6 +451,34 @@ function ErDiagramCanvas({ metadata }: ErDiagramTabProps) {
     return highlighted;
   }, [activeRelations]);
 
+  const {
+    selectedTables,
+    selectedTableKeys,
+    pinnedKeys,
+    pinnedSplit,
+    pinnedKeepIds,
+    pinCurrentSelection,
+  } = useErDiagramFocus(nodes, selectedNodeIds, pinnedLinks, shown?.relations, setPinnedLinks);
+  const dimmedTables = useMemo(() => {
+    const dimmed = new Set<string>();
+    if (pinnedKeepIds) {
+      nodes.forEach((node) => {
+        const id = tableId(node.data.table);
+        if (!pinnedKeepIds.has(id)) dimmed.add(id);
+      });
+    }
+    if (nameMatchIds) {
+      nodes.forEach((node) => {
+        const id = tableId(node.data.table);
+        if (!nameMatchIds.has(id)) dimmed.add(id);
+      });
+    }
+    return dimmed;
+  }, [nameMatchIds, nodes, pinnedKeepIds]);
+  const soughtNodeIds = useMemo(() => (
+    nameMatchIds ? new Set([...nameMatchIds].map((id) => toNodeId(id))) : null
+  ), [nameMatchIds]);
+
   const rects = useMemo<DiagramRect[]>(() => nodes.map((node) => ({
     id: node.id,
     x: node.position.x,
@@ -419,7 +488,7 @@ function ErDiagramCanvas({ metadata }: ErDiagramTabProps) {
   })), [nodes]);
 
   useEffect(() => {
-    setEdges(buildDiagramEdges(
+    setEdges(markEdgesOutsideSearch(buildDiagramEdges(
       nodes.map((node) => ({
         id: node.id,
         position: node.position,
@@ -433,8 +502,9 @@ function ErDiagramCanvas({ metadata }: ErDiagramTabProps) {
       showAllLines,
       linkedColumns,
       highlightedColumns,
-    ));
-  }, [active, highlightedColumns, linkedColumns, nodes, setEdges, showAllLines, shown]);
+      pinnedLinks ? pinnedLinks.relations : null,
+    ), soughtNodeIds));
+  }, [active, highlightedColumns, linkedColumns, nodes, pinnedLinks, setEdges, showAllLines, shown, soughtNodeIds]);
 
   const togglePin = useCallback((focus: ColumnFocus) => {
     setPinned((current) => (
@@ -543,6 +613,8 @@ function ErDiagramCanvas({ metadata }: ErDiagramTabProps) {
     linked: linkedColumns,
     highlighted: highlightedColumns,
     junctionTables,
+    dimmedTables,
+    soughtTables: nameMatchIds,
     active,
     draggingRef,
     togglePin,
@@ -550,6 +622,7 @@ function ErDiagramCanvas({ metadata }: ErDiagramTabProps) {
     clearHover,
     busy: layouting || exporting,
     toggleExpanded,
+    modifySelection,
     openData: openTableData,
     openDdl: openTableDdl,
     openExternal: openExternalErDiagram,
@@ -559,63 +632,18 @@ function ErDiagramCanvas({ metadata }: ErDiagramTabProps) {
     exporting,
     layouting,
     toggleExpanded,
+    dimmedTables,
     highlightedColumns,
     junctionTables,
     linkedColumns,
+    nameMatchIds,
     openExternalErDiagram,
     openTableData,
+    modifySelection,
     openTableDdl,
     setHover,
     togglePin,
   ]);
-
-  const frameNodes = useCallback((current: ErTableNodeType[]) => {
-    const pane = flowRef.current;
-    if (!pane || current.length === 0) return Promise.resolve(false);
-    const bounds = layoutBounds(current.map((node) => ({
-      x: node.position.x,
-      y: node.position.y,
-      width: node.measured?.width || node.width || CARD_WIDTH,
-      height: node.measured?.height || node.height || cardHeight(node.data.table.columns.length, node.data.expanded),
-    })));
-    const viewport = viewportForDiagram(bounds, pane.clientWidth, pane.clientHeight);
-    if (!viewport) return Promise.resolve(false);
-    return setViewport(viewport, { duration: 0 }).then((applied) => applied, () => false);
-  }, [setViewport]);
-
-  const fitToWindow = useCallback(() => {
-    void frameNodes(getNodes() as ErTableNodeType[]);
-  }, [frameNodes, getNodes]);
-
-  useLayoutEffect(() => {
-    if (layouting || nodes.length === 0 || framedToken.current === layoutVersion) return;
-    setFrameReady(false);
-    let stopped = false;
-    let attempts = 0;
-    let frame = 0;
-    const apply = () => {
-      if (stopped || framedToken.current === layoutVersion) return;
-      void frameNodes(nodes).then((fitted) => {
-        if (stopped || framedToken.current === layoutVersion) return;
-        if (fitted) {
-          framedToken.current = layoutVersion;
-          setFrameReady(true);
-          return;
-        }
-        attempts += 1;
-        if (attempts < 8) frame = requestAnimationFrame(apply);
-      });
-    };
-    apply();
-    const pane = flowRef.current;
-    const observer = pane ? new ResizeObserver(() => apply()) : null;
-    if (pane && observer) observer.observe(pane);
-    return () => {
-      stopped = true;
-      cancelAnimationFrame(frame);
-      observer?.disconnect();
-    };
-  }, [frameNodes, layoutVersion, layouting, nodes]);
 
   const resetLayout = () => {
     if (!shown || shown.tables.length === 0) return;
@@ -715,178 +743,61 @@ function ErDiagramCanvas({ metadata }: ErDiagramTabProps) {
     }
   };
 
-  const relationSummary = activeRelations.map((relation) => {
-    const via = viaTableName(relation);
-    const text = `${relationMapping(relation)} ${cardinalityLabel(relation)}`;
-    return via ? `${text} ${t(I18N_KEYS.EXPLORER.ER_DIAGRAM_VIA, { table: via })}` : text;
-  }).join(' · ');
-  const statusText = relationSummary || t(I18N_KEYS.EXPLORER.ER_DIAGRAM_HINT);
+  const exportDiagram = (format: ErDiagramToolbarExport) => {
+    if (format === 'png' || format === 'svg' || format === 'pdf') {
+      void exportImage(format);
+      return;
+    }
+    if (format === 'json') exportJson();
+    else if (format === 'csv') exportCsv();
+    else exportMermaid();
+  };
   const localTableCount = diagram ? diagram.tables.filter((table) => !table.external).length : 0;
   const limitNotice = erDiagramLimitNotice(tableChoice, diagram?.truncated === true);
   const showTablePicker = showErDiagramTablePicker(diagram?.tableCount);
-  const showCanvas = !error && !!shown && shown.tables.length > 0;
 
   return (
     <ErDiagramInteractionContext.Provider value={interaction}>
       <ErDiagramRectsContext.Provider value={rects}>
         <div className="flex h-full min-h-0 flex-col">
-          <div className="shrink-0 border-b theme-border text-xs theme-text-secondary">
-            <div className="flex min-h-10 flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
-              <span className="theme-text-primary font-medium">{t(I18N_KEYS.EXPLORER.ER_DIAGRAM)}</span>
-              <span>{metadata.databaseName || metadata.schemaName || metadata.connectionName}</span>
-              {shown && (
-                <span>
-                  {t(I18N_KEYS.EXPLORER.ER_DIAGRAM_SUMMARY, {
-                    tables: shown.tables.length,
-                    relations: shown.relations.length,
-                  })}
-                </span>
-              )}
-              {limitNotice === 'truncated' && (
-                <span>{t(I18N_KEYS.EXPLORER.ER_DIAGRAM_TRUNCATED, { count: localTableCount })}</span>
-              )}
-              {limitNotice === 'selected' && (
-                <span>{t(I18N_KEYS.EXPLORER.ER_DIAGRAM_SELECT_TABLES_STATUS, { count: localTableCount })}</span>
-              )}
-              {showTablePicker && (
-                <button
-                  type="button"
-                  className="rounded border theme-border px-2 py-0.5 theme-text-primary disabled:opacity-40"
-                  disabled={loading}
-                  onClick={openTablePicker}
-                >
-                  {t(I18N_KEYS.EXPLORER.ER_DIAGRAM_SELECT_TABLES)}
-                </button>
-              )}
-              {diagram?.externalTruncated && (
-                <span>{t(I18N_KEYS.EXPLORER.ER_DIAGRAM_EXTERNAL_TRUNCATED, {
-                  count: diagram.tables.filter((table) => table.external).length,
-                })}</span>
-              )}
-              {junctionTables.size > 0 && (
-                <label className="inline-flex items-center gap-1">
-                  <input
-                    type="checkbox"
-                    className="accent-violet-600"
-                    checked={collapseJunctionTables}
-                    onChange={(event) => setCollapseJunctionTables(event.target.checked)}
-                  />
-                  {t(I18N_KEYS.EXPLORER.ER_DIAGRAM_COLLAPSE_JUNCTIONS)}
-                </label>
-              )}
-              {diagram && diagram.tables.length > 0 && (
-                <>
-                  <input
-                    type="search"
-                    value={tableNameFilter}
-                    onChange={(event) => setTableNameFilter(event.target.value)}
-                    placeholder={t(I18N_KEYS.EXPLORER.ER_DIAGRAM_FILTER)}
-                    aria-label={t(I18N_KEYS.EXPLORER.ER_DIAGRAM_FILTER)}
-                    className="h-6 w-52 rounded border theme-border bg-transparent px-2 text-[11px] theme-text-primary outline-none"
-                  />
-                  <label className="inline-flex items-center gap-1">
-                    <input
-                      type="checkbox"
-                      className="accent-violet-600"
-                      checked={exactTableFilter}
-                      onChange={(event) => setExactTableFilter(event.target.checked)}
-                    />
-                    {t(I18N_KEYS.EXPLORER.ER_DIAGRAM_FILTER_EXACT)}
-                  </label>
-                </>
-              )}
-              {showCanvas && (
-                <button
-                  type="button"
-                  aria-pressed={showAllLines}
-                  className={`rounded border px-2 py-0.5 disabled:opacity-40 ${showAllLines ? 'border-rose-500 text-rose-600' : 'theme-border theme-text-primary'}`}
-                  disabled={!shown || shown.relations.length === 0}
-                  onClick={() => setShowAllLines((current) => !current)}
-                >
-                  {t(I18N_KEYS.EXPLORER.ER_DIAGRAM_SHOW_ALL_LINES)}
-                </button>
-              )}
-              {showCanvas && (
-                <button type="button" className="rounded border theme-border px-2 py-0.5 theme-text-primary" onClick={fitToWindow}>
-                  {t(I18N_KEYS.EXPLORER.ER_DIAGRAM_FIT)}
-                </button>
-              )}
-              {showCanvas && (
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <button
-                      type="button"
-                      className="inline-flex items-center gap-1 rounded border theme-border px-2 py-0.5 theme-text-primary disabled:opacity-40"
-                      disabled={exporting || layouting || nodes.length === 0}
-                    >
-                      {t(I18N_KEYS.EXPLORER.ER_DIAGRAM_EXPORT)}
-                      <ChevronDown className="h-3 w-3" />
-                    </button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="start" className="min-w-[8rem]">
-                    <DropdownMenuItem className="text-xs" onClick={() => { void exportImage('png'); }}>
-                      {t(I18N_KEYS.EXPLORER.ER_DIAGRAM_EXPORT_PNG)}
-                    </DropdownMenuItem>
-                    <DropdownMenuItem className="text-xs" onClick={() => { void exportImage('svg'); }}>
-                      {t(I18N_KEYS.EXPLORER.ER_DIAGRAM_EXPORT_SVG)}
-                    </DropdownMenuItem>
-                    <DropdownMenuItem className="text-xs" onClick={() => { void exportImage('pdf'); }}>
-                      {t(I18N_KEYS.EXPLORER.ER_DIAGRAM_EXPORT_PDF)}
-                    </DropdownMenuItem>
-                    <DropdownMenuItem className="text-xs" onClick={exportJson}>
-                      {t(I18N_KEYS.EXPLORER.ER_DIAGRAM_EXPORT_JSON)}
-                    </DropdownMenuItem>
-                    <DropdownMenuItem className="text-xs" onClick={exportCsv}>
-                      {t(I18N_KEYS.EXPLORER.ER_DIAGRAM_EXPORT_CSV)}
-                    </DropdownMenuItem>
-                    <DropdownMenuItem className="text-xs" onClick={exportMermaid}>
-                      {t(I18N_KEYS.EXPLORER.ER_DIAGRAM_EXPORT_MERMAID)}
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              )}
-              {showCanvas && (
-                <button
-                  type="button"
-                  className="rounded border theme-border px-2 py-0.5 theme-text-primary disabled:opacity-40"
-                  disabled={!hasCustomLayout || layouting || exporting}
-                  onClick={resetLayout}
-                >
-                  {t(I18N_KEYS.EXPLORER.ER_DIAGRAM_RESET_LAYOUT)}
-                </button>
-              )}
-              {showCanvas && (
-                <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1 border-l theme-border pl-3">
-                  <LegendSample mark="one" label={t(I18N_KEYS.EXPLORER.ER_DIAGRAM_LEGEND_ONE)} color={ER_ROSE} />
-                  <LegendSample mark="many" label={t(I18N_KEYS.EXPLORER.ER_DIAGRAM_LEGEND_MANY)} color={ER_ROSE} />
-                  <LegendSample mark="many" label={t(I18N_KEYS.EXPLORER.ER_DIAGRAM_LEGEND_MANY_TO_MANY)} color={ER_VIOLET} />
-                  <LegendSample label={t(I18N_KEYS.EXPLORER.ER_DIAGRAM_LEGEND_CROSS)} dashed />
-                </span>
-              )}
-            </div>
-            <div className="flex h-7 min-w-0 items-center overflow-hidden border-t theme-border px-3" title={statusText}>
-              {activeRelations.length > 0 ? (
-                <span className="min-w-0 truncate theme-text-primary">
-                  {activeRelations.map((relation, index) => {
-                    const via = viaTableName(relation);
-                    return (
-                      <span key={`${relationMapping(relation)}-${index}`}>
-                        {index > 0 ? <span className="px-1.5 theme-text-secondary">·</span> : null}
-                        {relationMapping(relation)}
-                        {' '}
-                        <span className={relation.cardinality === 'MANY_TO_MANY' ? 'text-violet-600' : undefined}>
-                          {cardinalityLabel(relation)}
-                        </span>
-                        {via ? ` ${t(I18N_KEYS.EXPLORER.ER_DIAGRAM_VIA, { table: via })}` : ''}
-                      </span>
-                    );
-                  })}
-                </span>
-              ) : (
-                <span className="min-w-0 truncate">{statusText}</span>
-              )}
-            </div>
-          </div>
+          <ErDiagramToolbar
+            scopeLabel={metadata.databaseName || metadata.schemaName || metadata.connectionName || ''}
+            summary={shown ? { tables: shown.tables.length, relations: shown.relations.length } : null}
+            limitNotice={limitNotice}
+            localTableCount={localTableCount}
+            externalTruncatedCount={diagram?.externalTruncated
+              ? diagram.tables.filter((table) => table.external).length
+              : null}
+            showFilter={!!diagram && diagram.tables.length > 0}
+            tableNameFilter={tableNameFilter}
+            onTableNameFilterChange={setTableNameFilter}
+            exactTableFilter={exactTableFilter}
+            onExactTableFilterChange={setExactTableFilter}
+            showTablePicker={showTablePicker}
+            pickerDisabled={loading}
+            onOpenPicker={openTablePicker}
+            showCollapseJunctions={junctionTables.size > 0}
+            collapseJunctionTables={collapseJunctionTables}
+            onCollapseJunctionTablesChange={setCollapseJunctionTables}
+            showCanvas={showCanvas}
+            showAllLines={showAllLines}
+            showAllLinesDisabled={!shown || shown.relations.length === 0}
+            onToggleShowAllLines={() => setShowAllLines((current) => !current)}
+            exportDisabled={exporting || layouting || nodes.length === 0}
+            onExport={exportDiagram}
+            resetDisabled={!hasCustomLayout || layouting || exporting}
+            onResetLayout={resetLayout}
+            status={(
+              <ErDiagramRelationStatus
+                filterEmpty={nameMatchIds?.size === 0}
+                pinnedLinks={pinnedLinks}
+                pinnedSplit={pinnedSplit}
+                pinnedKeys={pinnedKeys}
+                selectedTableKeys={selectedTableKeys}
+                activeRelations={activeRelations}
+              />
+            )}
+          />
           <div className="relative min-h-0 flex-1">
             {loading && (
               <div className="theme-bg-main absolute inset-0 z-10 flex items-center justify-center text-sm theme-text-secondary">
@@ -909,7 +820,23 @@ function ErDiagramCanvas({ metadata }: ErDiagramTabProps) {
               </div>
             )}
             {showCanvas && (
-              <div ref={flowRef} className="er-diagram-flow h-full min-h-0">
+              <div
+                ref={flowRef}
+                tabIndex={0}
+                className="er-diagram-flow relative h-full min-h-0 outline-none"
+                onMouseDown={(event) => {
+                  const target = event.target as HTMLElement;
+                  if (target.closest('input, textarea, select, button')) return;
+                  flowRef.current?.focus({ preventScroll: true });
+                }}
+                onKeyDownCapture={(event) => {
+                  if (event.key.toLowerCase() !== 'a' || event.altKey || !(event.ctrlKey || event.metaKey)) return;
+                  const target = event.target as HTMLElement;
+                  if (target.closest('input, textarea, select, [contenteditable="true"]')) return;
+                  event.preventDefault();
+                  selectAllTables();
+                }}
+              >
                 <ReactFlow
                   colorMode={theme}
                   nodes={nodes}
@@ -920,20 +847,51 @@ function ErDiagramCanvas({ metadata }: ErDiagramTabProps) {
                   edgeTypes={edgeTypes}
                   onNodeDragStart={onNodeDragStart}
                   onNodeDragStop={onNodeDragStop}
-                  minZoom={ER_MIN_ZOOM}
+                  minZoom={minZoom}
                   maxZoom={ER_MAX_ZOOM}
+                  translateExtent={translateExtent}
                   deleteKeyCode={null}
                   nodesConnectable={false}
                   nodesDraggable={!layouting && !exporting}
-                  elementsSelectable={false}
+                  elementsSelectable={!layouting && !exporting}
+                  selectionKeyCode="Shift"
+                  multiSelectionKeyCode={['Control', 'Meta']}
+                  onSelectionChange={({ nodes: picked }) => {
+                    setSelectedNodeIds(picked.map((node) => node.id));
+                  }}
+                  onEdgeClick={(_event, edge) => {
+                    const key = edge.data?.focusKey;
+                    if (!key) return;
+                    hidePinnedRelation(key);
+                  }}
                   zoomOnDoubleClick={false}
                   className="theme-bg-main"
                   style={{ backgroundColor: 'var(--bg-main)' }}
                 >
                   <Background variant={BackgroundVariant.Dots} gap={18} size={1} color="var(--border-color)" />
                   <ErDiagramMiniMap ready={frameReady} disabled={layouting || exporting} />
-                  <ErDiagramZoomBar disabled={layouting || exporting} />
+                  <ErDiagramZoomBar disabled={layouting || exporting} minZoom={minZoom} onFit={fitToWindow} />
                 </ReactFlow>
+                <ErDiagramFocusActions
+                  selectedTables={selectedTables}
+                  pinnedLinks={pinnedLinks}
+                  onlyTableIds={onlyTableIds}
+                  onPinLinks={pinCurrentSelection}
+                  onClearLinks={clearPinnedLinks}
+                  onShowOnly={showOnlySelected}
+                  onShowAll={showAllTables}
+                  onQuery={() => {
+                    useErQueryFocusStore.getState().attach(
+                      toFocusPayload(selectedTables, {
+                        connectionId: metadata.connectionId,
+                        connectionName: metadata.connectionName,
+                        catalogName: metadata.catalog,
+                        schemaName: metadata.schema,
+                      }),
+                      t(I18N_KEYS.EXPLORER.ER_FOCUS_DRAFT),
+                    );
+                  }}
+                />
                 {layouting && nodes.length === 0 && (
                   <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-sm theme-text-secondary">
                     {t(I18N_KEYS.EXPLORER.LOADING)}

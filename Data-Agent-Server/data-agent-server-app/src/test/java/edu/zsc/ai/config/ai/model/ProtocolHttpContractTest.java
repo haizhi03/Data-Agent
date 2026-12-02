@@ -242,7 +242,7 @@ class ProtocolHttpContractTest {
             List<ChatMessage> history = call.getArgument(1);
             persisted.set(history.stream().map(m -> StoredChatMessage.builder().conversationId(9L).role(m.type().name()).data(ChatMessageSerializer.messageToJson(m)).build()).toList());
             return null;
-        }).when(messages).replaceConversationMessages(eq(9L), anyList());
+        }).when(messages).appendConversationMessages(eq(9L), anyList());
         var config = config(style);
         ArrayNode opaque = stateAndCalls(style, nonce, false);
         replies.add(json(response(style, opaque, "tools-1")));
@@ -325,6 +325,28 @@ class ProtocolHttpContractTest {
             assertFalse(error.toString().contains("must-not-escape")); assertNull(error.getCause());
         }
         assertEquals(3, requests.size());
+    }
+    @Test void kimiAuthAndPermissionFailuresKeepTheirStatusAndSafeTypeForSyncAndStreamingTests() throws Exception {
+        var clients=kimiClients(kimiConfig("kimi-k3","low"));
+        for(int status:new int[]{401,403}) {
+            String type=status==401?"incorrect_api_key_error":"permission_denied_error";
+            String reason=status==401?"MODEL_AUTH_FAILED":"MODEL_ACCESS_DENIED";
+            String body="{\"error\":{\"type\":\""+type+"\",\"message\":\"secret-must-not-escape\"}}";
+            replies.add(new Reply(status,"application/json",body,null,null));
+            var error=assertThrows(ModelIntegrationException.class,()->clients.chatModel().chat(request()));
+            assertEquals(reason,error.getReason());assertEquals(status,error.getUpstreamStatus());assertEquals(type,error.getUpstreamCode());
+            replies.add(new Reply(status,"application/json",body,null,null));
+            var streamed=new CompletableFuture<ChatResponse>();
+            clients.streamingChatModel().chat(request(),new StreamingChatResponseHandler() {
+                public void onPartialResponse(String value) {}
+                public void onCompleteResponse(ChatResponse response) { streamed.complete(response); }
+                public void onError(Throwable error) { streamed.completeExceptionally(error); }
+            });
+            var failure=assertThrows(ExecutionException.class,()->streamed.get(5,TimeUnit.SECONDS));
+            var upstream=assertInstanceOf(ModelIntegrationException.class,failure.getCause());
+            assertEquals(reason,upstream.getReason());assertEquals(status,upstream.getUpstreamStatus());assertEquals(type,upstream.getUpstreamCode());
+            assertFalse(upstream.toString().contains("secret-must-not-escape"));
+        }
     }
 
     @ParameterizedTest @EnumSource(value = ModelApiStyle.class, names = {"OPENAI_RESPONSES", "ANTHROPIC_MESSAGES"})

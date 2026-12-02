@@ -1,0 +1,31 @@
+{
+  "proposal": {
+    "proposalId": "00000000-0000-4000-8000-000000000003",
+    "runtimeInstanceId": "00000000-0000-4000-8000-000000000001",
+    "conversationId": 1,
+    "originRunId": "00000000-0000-4000-8000-000000000004",
+    "connectionId": 1,
+    "connectionVersion": 1,
+    "connectionName": "Example database",
+    "dbType": "dm",
+    "host": "example.invalid",
+    "port": 5236,
+    "catalogName": null,
+    "schemaName": "SALES",
+    "sqlPreview": "UPDATE ORDERS SET STATUS = 'cancelled' WHERE ID = 1001",
+    "statements": [
+      {
+        "sql": "UPDATE ORDERS SET STATUS = 'cancelled' WHERE ID = 1001",
+        "parameters": []
+      }
+    ],
+    "constraints": {
+      "timeoutSeconds": 30
+    },
+    "createdAt": "2026-10-27T00:00:00Z",
+    "expiresAt": "2026-10-27T00:05:00Z"
+  },
+  "status": "PENDING",
+  "cancelRequested": false,
+  "result": null
+}

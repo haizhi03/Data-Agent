@@ -3,6 +3,7 @@ import { useAuthStore } from '../store/authStore';
 import { useWorkspaceStore } from '../store/workspaceStore';
 import { parseSSEResponse } from '../lib/sse';
 import { readModelRequestError } from '../lib/chatModelErrors';
+import { contextTokensFromMetadata } from '../lib/chatContextUsage';
 import {
     applyRefreshedTokens,
     clearAuthAndOpenLogin,
@@ -387,9 +388,7 @@ export function useConversationRuntime(
                     if (block.done && block.data) {
                         try {
                             doneMetadata = JSON.parse(block.data) as DoneMetadata;
-                            if (doneMetadata.totalTokens != null && doneMetadata.totalTokens > 0) {
-                                runtime.tokenCount = doneMetadata.totalTokens;
-                            }
+                            runtime.tokenCount = contextTokensFromMetadata(doneMetadata);
                         } catch {
                             console.warn("[SSE] doneMetadata parse failed", block.data);
                         }

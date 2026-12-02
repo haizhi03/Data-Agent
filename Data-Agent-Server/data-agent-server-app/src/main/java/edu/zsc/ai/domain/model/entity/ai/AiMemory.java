@@ -27,6 +27,15 @@ public class AiMemory {
 
     private String scope;
 
+    /** Database binding; language/format preferences remain global. */
+    @com.baomidou.mybatisplus.annotation.TableField(updateStrategy = com.baomidou.mybatisplus.annotation.FieldStrategy.ALWAYS)
+    private Long connectionId;
+    @com.baomidou.mybatisplus.annotation.TableField(updateStrategy = com.baomidou.mybatisplus.annotation.FieldStrategy.ALWAYS)
+    private String databaseName;
+    @com.baomidou.mybatisplus.annotation.TableField(updateStrategy = com.baomidou.mybatisplus.annotation.FieldStrategy.ALWAYS)
+    private String schemaName;
+
+
     private String memoryType;
 
     private String subType;
@@ -36,6 +45,10 @@ public class AiMemory {
     private String title;
 
     private String content;
+
+    /** Canonical validated state, including evidence references; content is its human-readable projection. */
+    @com.baomidou.mybatisplus.annotation.TableField(updateStrategy = com.baomidou.mybatisplus.annotation.FieldStrategy.ALWAYS)
+    private String workingMemoryJson;
 
     private String reason;
 

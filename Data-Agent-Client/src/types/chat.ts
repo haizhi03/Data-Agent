@@ -32,6 +32,8 @@ export interface ChatRequest {
   catalogName?: string;
   schemaName?: string;
   userMentions?: ChatUserMention[];
+  /** Tables circled on the ER diagram. Sent only while that attachment is on the input. */
+  erFocus?: import('../components/workspace/erDiagramFocus').ErQueryFocusPayload;
   /**
    * Mirrors workspace headers for /api/chat/stream when fetch cannot rely on custom headers.
    * Server validates org membership.
@@ -131,6 +133,10 @@ export interface DoneMetadata {
   toolCount?: number;
   toolCounts?: Record<string, number>;
   totalTokens?: number;
+  /** Latest model context estimate, independent of cumulative billed usage. */
+  contextTokens?: number;
+  contextTokensEstimated?: boolean;
+  maxContextTokens?: number;
   outputTokens?: number;
   memoryCompressed?: boolean;
   tokenCountBefore?: number;

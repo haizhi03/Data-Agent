@@ -52,6 +52,8 @@ public enum ToolNameEnum {
 
     // ── Memory ──
     READ_MEMORY("readMemory"),
+    READ_MEMORY_EVIDENCE("readMemoryEvidence"),
+    READ_MEMORY_DETAIL("readMemoryDetail"),
     UPDATE_MEMORY("updateMemory"),
     ;
 

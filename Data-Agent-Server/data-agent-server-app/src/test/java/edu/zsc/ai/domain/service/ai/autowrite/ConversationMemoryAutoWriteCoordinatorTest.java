@@ -1,289 +1,185 @@
 package edu.zsc.ai.domain.service.ai.autowrite;
 
-import edu.zsc.ai.domain.model.entity.ai.AiConversation;
-import edu.zsc.ai.domain.model.entity.ai.AiConversationMemoryCursor;
-import edu.zsc.ai.domain.model.entity.ai.StoredChatMessage;
-import edu.zsc.ai.domain.service.ai.AiConversationMemoryCursorService;
-import edu.zsc.ai.domain.service.ai.AiConversationService;
-import edu.zsc.ai.domain.service.ai.AiMessageService;
-import edu.zsc.ai.domain.service.ai.MemoryService;
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.data.message.*;
+import edu.zsc.ai.context.*;
+import edu.zsc.ai.domain.exception.BusinessException;
+import edu.zsc.ai.domain.model.entity.ai.*;
+import edu.zsc.ai.domain.service.ai.*;
 import edu.zsc.ai.domain.service.ai.model.MemoryWriteContext;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.ArgumentCaptor;
-import org.mockito.InjectMocks;
-import org.mockito.Mock;
-import org.mockito.junit.jupiter.MockitoExtension;
-
 import java.time.LocalDateTime;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.doNothing;
-import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.lenient;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.times;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.*;
+import org.mockito.junit.jupiter.MockitoExtension;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 class ConversationMemoryAutoWriteCoordinatorTest {
+    @Mock AiMessageService aiMessageService;
+    @Mock MemoryService memoryService;
+    @Mock ConversationMemoryWriter memoryWriter;
+    @Mock AiConversationMemoryCursorService cursorService;
+    @Mock AiConversationService aiConversationService;
+    @Mock ConversationMemoryAdvisoryLockService advisoryLockService;
+    @InjectMocks ConversationMemoryAutoWriteCoordinator coordinator;
+    final AtomicReference<List<StoredChatMessage>> source = new AtomicReference<>(List.of());
+    final List<MemoryWriteContext> batches = new CopyOnWriteArrayList<>();
+    AiConversationMemoryCursor cursor;
 
-    @Mock
-    private AiMessageService aiMessageService;
+    @BeforeEach void setUp() {
+        cursor = AiConversationMemoryCursor.builder().id(9L).userId(7L).conversationId(88L).build();
+        RequestContext.set(RequestContextInfo.builder().userId(7L).conversationId(88L).build());
+        lenient().when(aiConversationService.getById(88L)).thenReturn(AiConversation.builder().id(88L).userId(7L).build());
+        lenient().when(cursorService.getOne(any(), eq(false))).thenReturn(cursor);
+        lenient().when(advisoryLockService.tryRunWithConversationLock(eq(88L), any())).thenAnswer(call -> {
+            call.getArgument(1, Runnable.class).run(); return true;
+        });
+        lenient().when(aiMessageService.getActiveMessagesForAutoWrite(88L)).thenAnswer(call -> source.get());
+        lenient().when(aiMessageService.getMessagesForAutoWriteAfter(eq(88L), anyLong())).thenAnswer(call -> {
+            long after = call.getArgument(1); return source.get().stream().filter(m -> m.getId() > after).toList();
+        });
+        lenient().doAnswer(call -> { batches.add(call.getArgument(0)); return null; })
+                .when(memoryWriter).writeMemory(any(), eq(88L), eq(7L));
+    }
+    @AfterEach void clear() { RequestContext.clear(); AgentRequestContext.clear(); }
 
-    @Mock
-    private MemoryService memoryService;
-
-    @Mock
-    private ConversationMemoryWriter memoryWriter;
-
-    @Mock
-    private AiConversationMemoryCursorService cursorService;
-
-    @Mock
-    private AiConversationService aiConversationService;
-
-    @Mock
-    private ConversationMemoryAdvisoryLockService advisoryLockService;
-
-    @InjectMocks
-    private ConversationMemoryAutoWriteCoordinator coordinator;
-
-    @BeforeEach
-    void stubAdvisoryLock() {
-        lenient().when(advisoryLockService.tryRunWithConversationLock(anyLong(), any()))
-                .thenAnswer(invocation -> {
-                    invocation.getArgument(1, Runnable.class).run();
-                    return true;
-                });
+    @Test void processesAllBacklogOldestFirstAcrossBatches() {
+        List<StoredChatMessage> messages = new ArrayList<>();
+        for (int i = 0; i < 40; i++) messages.addAll(turn(i * 2L + 1));
+        source.set(messages);
+        coordinator.submit(88L);
+        assertEquals(List.of(30, 30, 20), batches.stream().map(c -> c.newMessages().size()).toList());
+        assertEquals(messages, batches.stream().flatMap(c -> c.newMessages().stream()).toList());
+        assertEquals(80L, cursor.getLastProcessedMessageId());
+        assertEquals(30L, batches.get(1).batchCommit().expectedCursorMessageId());
+        assertEquals(80L, batches.get(0).batchCommit().observedTailMessageId());
+        verify(cursorService, never()).updateById(any(AiConversationMemoryCursor.class));
     }
 
-    @Test
-    void submit_advancesCursorWhenManualMemoryWriteExists() {
-        AiConversationMemoryCursor cursor = cursor(88L, 7L, 9L);
-        cursor.setLastProcessedAt(LocalDateTime.of(2026, 3, 31, 8, 0));
-        givenConversationAndCursor(88L, 7L, cursor);
-        when(aiMessageService.getMessagesForAutoWriteAfter(88L, 9L)).thenReturn(List.of(
-                message(10L, "USER", "hello"),
-                message(11L, "AI", "hi")
-        ));
-        when(memoryService.hasManualWritesSince(7L, 88L, cursor.getLastProcessedAt())).thenReturn(true);
-
-        // First call passes (counter initialized at EXTRACTION_INTERVAL)
+    @Test void keepsAnOversizedToolTurnTogether() {
+        List<StoredChatMessage> messages = new ArrayList<>();
+        messages.add(message(1, UserMessage.from("只统计已支付订单")));
+        List<ToolExecutionRequest> calls = new ArrayList<>();
+        for (int i = 0; i < 40; i++) calls.add(ToolExecutionRequest.builder().id("call-" + i).name("query").arguments("{}").build());
+        messages.add(message(2, AiMessage.from(calls)));
+        for (int i = 0; i < 40; i++) messages.add(message(i + 3, ToolExecutionResultMessage.from("call-" + i, "query", "{\"success\":true,\"count\":1}")));
+        messages.add(message(43, AiMessage.from("完成")));
+        messages.addAll(turn(44));
+        source.set(messages);
         coordinator.submit(88L);
-
-        verify(memoryWriter, never()).writeMemory(any(MemoryWriteContext.class), anyLong(), anyLong());
-        ArgumentCaptor<AiConversationMemoryCursor> cursorCaptor = ArgumentCaptor.forClass(AiConversationMemoryCursor.class);
-        verify(cursorService).updateById((AiConversationMemoryCursor) cursorCaptor.capture());
-        assertEquals(11L, cursorCaptor.getValue().getLastProcessedMessageId());
+        assertEquals(List.of(43, 2), batches.stream().map(c -> c.newMessages().size()).toList());
+        assertEquals(messages, batches.stream().flatMap(c -> c.newMessages().stream()).toList());
     }
 
-    @Test
-    void submit_skipsWithoutCursorUpdateWhenNoNewMessages() {
-        AiConversationMemoryCursor cursor = cursor(88L, 7L, 9L);
-        givenConversationAndCursor(88L, 7L, cursor);
-        when(aiMessageService.getMessagesForAutoWriteAfter(88L, 9L)).thenReturn(List.of());
-
+    @Test void neverAdvancesAcrossAnIncompleteToolChain() {
+        source.set(List.of(message(1, UserMessage.from("查询")), message(2, AiMessage.from(
+                ToolExecutionRequest.builder().id("pending").name("query").arguments("{}").build()))));
         coordinator.submit(88L);
-
-        verify(memoryWriter, never()).writeMemory(any(MemoryWriteContext.class), anyLong(), anyLong());
-        verify(cursorService, never()).updateById((AiConversationMemoryCursor) any());
+        assertTrue(batches.isEmpty());
+        assertNull(cursor.getLastProcessedMessageId());
     }
 
-    @Test
-    void submit_advancesCursorWithoutAiCallWhenSliceHasNoUserMessages() {
-        AiConversationMemoryCursor cursor = cursor(88L, 7L, null);
-        givenConversationAndCursor(88L, 7L, cursor);
-        when(aiMessageService.getActiveMessagesForAutoWrite(88L)).thenReturn(List.of(
-                message(21L, "AI", "我先去查一下"),
-                message(22L, "TOOL_EXECUTION_RESULT", "{\"rows\": 10}")
-        ));
-
+    @Test void leavesAnUnfinishedUserTurnForTheNextCompletion() {
+        var messages = new ArrayList<>(turn(1));
+        messages.add(message(3, UserMessage.from("继续")));
+        source.set(messages);
         coordinator.submit(88L);
-
-        verify(memoryWriter, never()).writeMemory(any(MemoryWriteContext.class), anyLong(), anyLong());
-        ArgumentCaptor<AiConversationMemoryCursor> cursorCaptor = ArgumentCaptor.forClass(AiConversationMemoryCursor.class);
-        verify(cursorService).updateById((AiConversationMemoryCursor) cursorCaptor.capture());
-        assertEquals(22L, cursorCaptor.getValue().getLastProcessedMessageId());
+        assertEquals(2L, cursor.getLastProcessedMessageId());
+        assertEquals(1, batches.size());
     }
 
-    @Test
-    void submit_buildsSliceContextAndInvokesMemoryWriter() {
-        AiConversationMemoryCursor cursor = cursor(88L, 7L, null);
-        List<StoredChatMessage> newMessages = List.of(
-                message(101L, "USER", "以后默认用中文回答"),
-                message(102L, "AI", "收到")
-        );
-
-        givenConversationAndCursor(88L, 7L, cursor);
-        when(memoryService.hasManualWritesSince(eq(7L), eq(88L), any())).thenReturn(false);
-        when(aiMessageService.getActiveMessagesForAutoWrite(88L)).thenReturn(newMessages);
-        doNothing().when(memoryWriter).writeMemory(any(MemoryWriteContext.class), eq(88L), eq(7L));
-
+    @Test void existingManualMemoryDoesNotSkipEvidence() {
+        source.set(turn(1));
+        var version = LocalDateTime.of(2026, 11, 13, 10, 0);
+        when(memoryService.getConversationWorkingMemory(7L, 88L))
+                .thenReturn(AiMemory.builder().sourceType("MANUAL").updatedAt(version).build());
         coordinator.submit(88L);
-
-        ArgumentCaptor<MemoryWriteContext> contextCaptor = ArgumentCaptor.forClass(MemoryWriteContext.class);
-        verify(memoryWriter).writeMemory(contextCaptor.capture(), eq(88L), eq(7L));
-        MemoryWriteContext context = contextCaptor.getValue();
-        assertEquals(2, context.newMessages().size());
-        assertTrue(context.existingMemories().isEmpty());
-        verify(cursorService).updateById(any(AiConversationMemoryCursor.class));
+        assertEquals(turn(1).stream().map(StoredChatMessage::getId).toList(),
+                batches.get(0).newMessages().stream().map(StoredChatMessage::getId).toList());
+        assertEquals(version, batches.get(0).workingMemorySnapshotVersion());
+        verify(memoryService, never()).hasManualWritesSince(any(), any(), any());
     }
 
-    @Test
-    void submit_throttlesSecondCallAndExecutesThird() {
-        AiConversationMemoryCursor cursor = cursor(88L, 7L, null);
-        givenConversationAndCursor(88L, 7L, cursor);
-        when(memoryService.hasManualWritesSince(eq(7L), eq(88L), any())).thenReturn(false);
-        when(aiMessageService.getActiveMessagesForAutoWrite(88L)).thenReturn(List.of(
-                message(1L, "USER", "hello")
-        ));
-        // After first run advances cursor to 1L, subsequent calls use getMessagesForAutoWriteAfter
-        when(aiMessageService.getMessagesForAutoWriteAfter(eq(88L), any())).thenReturn(List.of(
-                message(2L, "USER", "world")
-        ));
-        doNothing().when(memoryWriter).writeMemory(any(MemoryWriteContext.class), eq(88L), eq(7L));
-
-        // First call passes (counter starts at EXTRACTION_INTERVAL)
+    @Test void failedSecondBatchRetainsFirstCommitAndRetriesTheSameEvidence() {
+        List<StoredChatMessage> messages = new ArrayList<>();
+        for (int i = 0; i < 20; i++) messages.addAll(turn(i * 2L + 1));
+        source.set(messages);
+        doAnswer(call -> {
+            var context = call.getArgument(0, MemoryWriteContext.class);
+            if (context.processedUpTo() > 30) throw BusinessException.badRequest("manual edit during generation");
+            batches.add(context); return null;
+        }).when(memoryWriter).writeMemory(any(), eq(88L), eq(7L));
         coordinator.submit(88L);
-        verify(memoryWriter, times(1)).writeMemory(any(MemoryWriteContext.class), eq(88L), eq(7L));
-
-        // Second call is throttled (counter reset to 0, 0 < 1 = true)
-        coordinator.submit(88L);
-        verify(memoryWriter, times(1)).writeMemory(any(MemoryWriteContext.class), eq(88L), eq(7L));
-
-        // Third call passes again
-        coordinator.submit(88L);
-        verify(memoryWriter, times(2)).writeMemory(any(MemoryWriteContext.class), eq(88L), eq(7L));
+        assertEquals(30L, cursor.getLastProcessedMessageId());
+        doAnswer(call -> { batches.add(call.getArgument(0)); return null; })
+                .when(memoryWriter).writeMemory(any(), eq(88L), eq(7L));
+        coordinator.submit(88L); coordinator.submit(88L);
+        assertEquals(40L, cursor.getLastProcessedMessageId());
+        assertEquals(31L, batches.get(1).newMessages().get(0).getId());
     }
 
-    @Test
-    void submit_doesNotAdvanceCursorWhenMemoryWriterFails() {
-        AiConversationMemoryCursor cursor = cursor(88L, 7L, null);
-        givenConversationAndCursor(88L, 7L, cursor);
-        when(memoryService.hasManualWritesSince(eq(7L), eq(88L), any())).thenReturn(false);
-        when(aiMessageService.getActiveMessagesForAutoWrite(88L)).thenReturn(List.of(
-                message(1L, "USER", "remember this")
-        ));
-        doThrow(new RuntimeException("write failed"))
-                .when(memoryWriter).writeMemory(any(MemoryWriteContext.class), eq(88L), eq(7L));
-
-        coordinator.submit(88L);
-
-        verify(memoryWriter, times(3)).writeMemory(any(MemoryWriteContext.class), eq(88L), eq(7L));
-        verify(cursorService, never()).updateById((AiConversationMemoryCursor) any());
+    @Test void repeatedFailuresNeverAdvanceCursor() {
+        source.set(turn(1));
+        doThrow(new IllegalStateException("invalid JSON")).when(memoryWriter).writeMemory(any(), eq(88L), eq(7L));
+        for (int i = 0; i < 11; i++) coordinator.submit(88L);
+        verify(memoryWriter, times(6)).writeMemory(any(), eq(88L), eq(7L));
+        assertNull(cursor.getLastProcessedMessageId());
     }
 
-    @Test
-    void submit_marksPendingAndRunsOneFollowUpAfterCurrentRun() throws Exception {
-        AiConversationMemoryCursor cursor = cursor(88L, 7L, null);
-        CountDownLatch firstCallEntered = new CountDownLatch(1);
-        CountDownLatch releaseFirstCall = new CountDownLatch(1);
-        AtomicInteger writerCalls = new AtomicInteger();
-        var firstSnapshot = new edu.zsc.ai.config.ai.model.ModelRunSnapshot(java.util.Map.of(), 64);
-        var pendingSnapshot = new edu.zsc.ai.config.ai.model.ModelRunSnapshot(java.util.Map.of(), 64);
+    @Test void emptyBacklogDoesNotGenerateMemory() {
+        coordinator.submit(88L);
+        assertTrue(batches.isEmpty());
+        assertNull(cursor.getLastProcessedMessageId());
+    }
 
-        givenConversationAndCursor(88L, 7L, cursor);
-        when(memoryService.hasManualWritesSince(eq(7L), eq(88L), any())).thenReturn(false);
-        when(aiMessageService.getActiveMessagesForAutoWrite(88L)).thenReturn(List.of(
-                message(1L, "USER", "first")
-        ));
-        when(aiMessageService.getMessagesForAutoWriteAfter(88L, 1L)).thenReturn(List.of(
-                message(2L, "USER", "second")
-        ));
-        doAnswer(invocation -> {
-            if (writerCalls.incrementAndGet() == 1) {
-                org.junit.jupiter.api.Assertions.assertSame(firstSnapshot, edu.zsc.ai.context.AgentRequestContext.snapshot().getModelRunSnapshot());
-                firstCallEntered.countDown();
-                assertTrue(releaseFirstCall.await(2, TimeUnit.SECONDS));
-            } else {
-                org.junit.jupiter.api.Assertions.assertSame(pendingSnapshot, edu.zsc.ai.context.AgentRequestContext.snapshot().getModelRunSnapshot());
-            }
-            return null;
-        }).when(memoryWriter).writeMemory(any(MemoryWriteContext.class), eq(88L), eq(7L));
+    @Test void throttlesNextCompletionAndRunsTheFollowingOne() {
+        source.set(turn(1)); coordinator.submit(88L);
+        source.set(List.of(message(3, UserMessage.from("继续")), message(4, AiMessage.from("完成"))));
+        coordinator.submit(88L); assertEquals(1, batches.size());
+        coordinator.submit(88L); assertEquals(2, batches.size());
+    }
 
-        ExecutorService executor = Executors.newSingleThreadExecutor();
+    @Test void pendingCompletionUsesItsOwnModelSnapshot() throws Exception {
+        source.set(turn(1));
+        var entered = new CountDownLatch(1); var release = new CountDownLatch(1);
+        var first = new edu.zsc.ai.config.ai.model.ModelRunSnapshot(Map.of(), 64);
+        var next = new edu.zsc.ai.config.ai.model.ModelRunSnapshot(Map.of(), 64);
+        doAnswer(call -> {
+            if (batches.isEmpty()) {
+                assertSame(first, AgentRequestContext.snapshot().getModelRunSnapshot());
+                entered.countDown(); assertTrue(release.await(3, TimeUnit.SECONDS));
+            } else assertSame(next, AgentRequestContext.snapshot().getModelRunSnapshot());
+            batches.add(call.getArgument(0)); return null;
+        }).when(memoryWriter).writeMemory(any(), eq(88L), eq(7L));
+        var executor = Executors.newSingleThreadExecutor();
         try {
-            // First call passes throttle (counter starts at EXTRACTION_INTERVAL)
-            Future<?> firstRun = executor.submit(() -> {
-                edu.zsc.ai.context.AgentRequestContext.set(edu.zsc.ai.context.AgentRequestContextInfo.builder().modelRunSnapshot(firstSnapshot).build());
-                try { coordinator.submit(88L); } finally { edu.zsc.ai.context.AgentRequestContext.clear(); }
+            var work = executor.submit(() -> {
+                RequestContext.set(RequestContextInfo.builder().userId(7L).conversationId(88L).build());
+                AgentRequestContext.set(AgentRequestContextInfo.builder().modelRunSnapshot(first).build());
+                try { coordinator.submit(88L); } finally { RequestContext.clear(); AgentRequestContext.clear(); }
             });
-            assertTrue(firstCallEntered.await(2, TimeUnit.SECONDS));
-
-            // Second call while first is running: passes throttle but CAS fails → marks pending
-            // The pending follow-up bypasses throttle via executeWithPendingCheck
-            coordinator.submit(88L); // throttled
-            edu.zsc.ai.context.AgentRequestContext.set(edu.zsc.ai.context.AgentRequestContextInfo.builder().modelRunSnapshot(pendingSnapshot).build());
-            coordinator.submit(88L); // CAS fails on inFlight → marks pending
-            releaseFirstCall.countDown();
-            firstRun.get(2, TimeUnit.SECONDS);
-        } finally {
-            edu.zsc.ai.context.AgentRequestContext.clear();
-            executor.shutdownNow();
-        }
-
-        verify(memoryWriter, times(2)).writeMemory(any(MemoryWriteContext.class), eq(88L), eq(7L));
-        assertFalse(Thread.currentThread().isInterrupted());
+            assertTrue(entered.await(3, TimeUnit.SECONDS));
+            source.set(List.of(message(1, UserMessage.from("口径")), message(2, AiMessage.from("完成")),
+                    message(3, UserMessage.from("继续")), message(4, AiMessage.from("完成"))));
+            coordinator.submit(88L);
+            AgentRequestContext.set(AgentRequestContextInfo.builder().modelRunSnapshot(next).build());
+            coordinator.submit(88L);
+            release.countDown(); work.get(3, TimeUnit.SECONDS);
+            assertEquals(2, batches.size());
+        } finally { release.countDown(); executor.shutdownNow(); }
     }
 
-    @Test
-    void submit_retriesMemoryWriterUntilSuccess() {
-        AiConversationMemoryCursor cursor = cursor(88L, 7L, null);
-        givenConversationAndCursor(88L, 7L, cursor);
-        when(memoryService.hasManualWritesSince(eq(7L), eq(88L), any())).thenReturn(false);
-        when(aiMessageService.getActiveMessagesForAutoWrite(88L)).thenReturn(List.of(
-                message(1L, "USER", "remember")
-        ));
-        doThrow(new RuntimeException("first failure"))
-                .doNothing()
-                .when(memoryWriter).writeMemory(any(MemoryWriteContext.class), eq(88L), eq(7L));
-
-        coordinator.submit(88L);
-
-        verify(memoryWriter, times(2)).writeMemory(any(MemoryWriteContext.class), eq(88L), eq(7L));
-        verify(cursorService).updateById(any());
+    private List<StoredChatMessage> turn(long id) {
+        return List.of(message(id, UserMessage.from("确认口径 " + id)), message(id + 1, AiMessage.from("完成")));
     }
-
-    private void givenConversationAndCursor(Long conversationId, Long userId, AiConversationMemoryCursor cursor) {
-        when(aiConversationService.getById(conversationId)).thenReturn(AiConversation.builder()
-                .id(conversationId)
-                .userId(userId)
-                .build());
-        when(cursorService.getOne(any(), eq(false))).thenReturn(cursor);
-    }
-
-    private AiConversationMemoryCursor cursor(Long conversationId, Long userId, Long lastProcessedMessageId) {
-        return AiConversationMemoryCursor.builder()
-                .conversationId(conversationId)
-                .userId(userId)
-                .lastProcessedMessageId(lastProcessedMessageId)
-                .createdAt(LocalDateTime.of(2026, 3, 30, 8, 0))
-                .updatedAt(LocalDateTime.of(2026, 3, 30, 8, 0))
-                .build();
-    }
-
-    private StoredChatMessage message(Long id, String role, String data) {
-        return StoredChatMessage.builder()
-                .id(id)
-                .role(role)
-                .data(data)
-                .build();
+    private StoredChatMessage message(long id, ChatMessage message) {
+        return StoredChatMessage.builder().id(id).conversationId(88L).role(message.type().name())
+                .data(StoredChatMessageCodec.serialize(message)).createdAt(LocalDateTime.of(2026, 11, 13, 10, 0)).build();
     }
 }

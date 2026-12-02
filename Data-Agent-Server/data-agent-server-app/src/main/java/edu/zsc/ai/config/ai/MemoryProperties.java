@@ -18,6 +18,9 @@ public class MemoryProperties {
     public static class Retrieval {
 
         private double minScore = 0.72;
+
+        /** Total foreground semantic recall budget, including embedding and vector search. */
+        private long timeoutMillis = 1200;
     }
 
     /**
@@ -26,7 +29,7 @@ public class MemoryProperties {
     @Data
     public static class Autowrite {
 
-        /** When true, {@code pg_try_advisory_xact_lock} wraps each extraction (multi-instance safe). */
+        /** Exclude duplicate workers with a separate session lock, outside database transactions. */
         private boolean advisoryLockEnabled = true;
 
         /** If true, CREATE may merge into an existing enabled memory when embedding similarity is high. */

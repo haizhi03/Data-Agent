@@ -125,6 +125,53 @@ public class ReadMemoryTool {
         return readMemory(intent, scope, memoryType, subType, null, parameters);
     }
 
+    @Tool("按 memoryId 读取提示词中记忆条目的完整内容；自动校验用户、会话和数据库范围。SQL 案例仅供参考，执行前重新验证。")
+    public AgentToolResult readMemoryDetail(@P("记忆 ID") Long memoryId, InvocationParameters parameters) {
+        if (!isAllowedAgent(AgentTypeEnum.fromCode(AgentRequestContext.getAgentType()),
+                AgentModeEnum.fromRequest(AgentRequestContext.getAgentMode()))) return AgentToolResult.fail("当前 Agent 不允许读取记忆详情。");
+        if (memoryId == null) return AgentToolResult.fail("memoryId 必填。");
+        try {
+            return AgentToolResult.success(toPayload(memoryService.getMemoryForCurrentDataScope(memoryId)));
+        } catch (edu.zsc.ai.domain.exception.BusinessException error) {
+            return AgentToolResult.fail(error.getMessage());
+        }
+    }
+
+    @Tool("按工作记忆中的来源消息 ID 回读当前会话原始证据；历史结果影响新决策时仍需重新查询验证。")
+    public AgentToolResult readMemoryEvidence(@P("来源消息 ID") Long sourceMessageId, InvocationParameters parameters) {
+        if (!isAllowedAgent(AgentTypeEnum.fromCode(AgentRequestContext.getAgentType()),
+                AgentModeEnum.fromRequest(AgentRequestContext.getAgentMode()))) return AgentToolResult.fail("当前 Agent 不允许读取记忆证据。");
+        if (sourceMessageId == null) return AgentToolResult.fail("sourceMessageId 必填。");
+        try {
+            var evidence = memoryService.loadEvidenceMessages(List.of(sourceMessageId));
+            var source = evidence.stream().filter(item -> sourceMessageId.equals(item.getId())).findFirst();
+            if (source.isEmpty()) return AgentToolResult.fail("当前会话不存在该来源消息，或消息已删除。");
+            var item = source.get();
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("sourceMessageId", item.getId());
+            payload.put("recordedAt", item.getCreatedAt());
+            var message = edu.zsc.ai.domain.model.entity.ai.StoredChatMessageCodec.deserialize(item.getData());
+            if (message instanceof dev.langchain4j.data.message.ToolExecutionResultMessage tool) {
+                payload.put("toolResultId", tool.id()); payload.put("toolName", tool.toolName()); payload.put("result", tool.text());
+                evidence.stream().filter(record -> record.getId() < sourceMessageId && "AI".equals(record.getRole()))
+                        .map(record -> edu.zsc.ai.domain.model.entity.ai.StoredChatMessageCodec.deserialize(record.getData()))
+                        .filter(record -> record instanceof dev.langchain4j.data.message.AiMessage)
+                        .map(record -> (dev.langchain4j.data.message.AiMessage) record)
+                        .filter(dev.langchain4j.data.message.AiMessage::hasToolExecutionRequests)
+                        .flatMap(record -> record.toolExecutionRequests().stream()).filter(call -> tool.id().equals(call.id()))
+                        .findFirst().ifPresent(call -> payload.put("originalToolCall", call));
+            } else if (message instanceof dev.langchain4j.data.message.UserMessage user) {
+                payload.put("userStatement", user.singleText());
+            } else return AgentToolResult.fail("该消息不是用户或工具来源证据。");
+            payload.put("requiresRevalidation", true);
+            return AgentToolResult.success(payload, "历史原始证据；影响当前决策时重新查询验证。");
+        } catch (Exception error) {
+            log.warn("Reading memory evidence failed: sourceMessageId={}", sourceMessageId, error);
+            return AgentToolResult.fail("暂时无法读取该证据；请检查范围或重新查询验证。");
+        }
+    }
+
+
     private boolean isAllowedAgent(AgentTypeEnum agentType, AgentModeEnum agentMode) {
         return agentMode == AgentModeEnum.AGENT
                 && (agentType == AgentTypeEnum.MAIN || agentType == AgentTypeEnum.MEMORY_WRITER);
@@ -229,6 +276,7 @@ public class ReadMemoryTool {
         payload.put(MemoryRecallConstant.ITEM_SUB_TYPE, memory.getSubType());
         payload.put(MemoryRecallConstant.ITEM_TITLE, memory.getTitle());
         payload.put(MemoryRecallConstant.ITEM_CONTENT, memory.getContent());
+        if (memory.getWorkingMemoryJson() != null) payload.put("validatedState", memory.getWorkingMemoryJson());
         payload.put(MemoryRecallConstant.ITEM_REASON, memory.getReason());
         payload.put(MemoryRecallConstant.ITEM_SOURCE_TYPE, memory.getSourceType());
         payload.put(MemoryRecallConstant.ITEM_SCORE, 1.0D);

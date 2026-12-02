@@ -1,0 +1,40 @@
+{
+  "head": "4695d17aadb1b545c74b039e4f1dcbd52e575798",
+  "tests": [
+    {
+      "test": "edu.zsc.ai.domain.service.db.impl.Pr20ApplyReviewTest.staleBaselineMustBeRejectedBeforeAnyDdlIsExecuted",
+      "result": "failed",
+      "message": "A stale schema must never be applied ==> Expected edu.zsc.ai.domain.exception.BusinessException to be thrown, but nothing was thrown."
+    },
+    {
+      "test": "edu.zsc.ai.plugin.mysql.structure.Pr20MysqlReviewTest.storedGeneratedColumnMustNotBecomeOrdinaryAfterCommentEdit",
+      "result": "failed",
+      "message": "Must preserve generated definition or block editing: [ALTER TABLE `db`.`t`\n  MODIFY COLUMN `code` int NULL COMMENT 'new comment' FIRST] ==> expected: <true> but was: <false>"
+    },
+    {
+      "test": "edu.zsc.ai.plugin.mysql.structure.Pr20MysqlReviewTest.numericLookingVarcharDefaultMustRemainAString",
+      "result": "failed",
+      "message": "[ALTER TABLE `db`.`t`\n  MODIFY COLUMN `code` varchar(20) NULL DEFAULT 0001 COMMENT 'new' FIRST] ==> expected: <true> but was: <false>"
+    },
+    {
+      "test": "edu.zsc.ai.plugin.mysql.structure.Pr20MysqlReviewTest.incompleteIndexEditMustNotExecuteAnUnconfirmedDrop",
+      "result": "failed",
+      "message": "Invalid edit must block, not silently DROP: StructurePreview[statements=[ALTER TABLE `db`.`t`\n  DROP INDEX `idx_code`], changes=[], warnings=[Index has no columns: idx_code]] ==> expected: <true> but was: <false>"
+    },
+    {
+      "test": "edu.zsc.ai.plugin.mysql.structure.Pr20MysqlReviewTest.commentOnlyEditMustPreserveCustomCollation",
+      "result": "failed",
+      "message": "[ALTER TABLE `db`.`t`\n  MODIFY COLUMN `code` varchar(20) NULL COMMENT 'new comment' FIRST] ==> expected: <true> but was: <false>"
+    },
+    {
+      "test": "edu.zsc.ai.plugin.dm.structure.Pr20DmReviewTest.incompleteIndexEditMustNotDropTheExistingIndex",
+      "result": "failed",
+      "message": "Invalid draft must block: StructurePreview[statements=[DROP INDEX \"APP\".\"IDX_CODE\"], changes=[], warnings=[Index has no columns: IDX_CODE]] ==> expected: <true> but was: <false>"
+    },
+    {
+      "test": "edu.zsc.ai.plugin.dm.structure.Pr20DmReviewTest.newColumnMustBeCreatedBeforeItsIndex",
+      "result": "failed",
+      "message": "Dependency order is wrong: [CREATE INDEX \"APP\".\"IDX_CODE\" ON \"APP\".\"T\" (\"CODE\"), ALTER TABLE \"APP\".\"T\" ADD \"CODE\" VARCHAR(20) NULL] ==> expected: <true> but was: <false>"
+    }
+  ]
+}

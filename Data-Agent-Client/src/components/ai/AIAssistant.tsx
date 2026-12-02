@@ -11,6 +11,8 @@ import { ConversationHistoryPanel } from './ConversationHistoryPanel';
 import { cn } from '../../lib/utils';
 import { useConversationRuntime } from '../../hooks/useConversationRuntime';
 import { useAuthStore } from '../../store/authStore';
+import { useUiStore } from '../../store/uiStore';
+import { DataAttributes } from '../../constants/dataAttributes';
 import { conversationService } from '../../services/conversation.service';
 import { aiService } from '../../services/ai.service';
 import { ChatPaths } from '../../constants/apiPaths';
@@ -20,6 +22,7 @@ import { resolveErrorMessage } from '../../lib/errorMessage';
 import { SLASH_COMMAND_IDS } from './slashCommands';
 import { I18N_KEYS } from '../../constants/i18nKeys';
 import type { ChatContext, ChatMessage, ChatUserMention } from '../../types/chat';
+import { useErQueryFocusStore } from '../../store/erQueryFocusStore';
 import { MessageBlockType, MessageRole } from '../../types/chat';
 import type { ModelOption } from '../../types/ai';
 import type { ThinkingMode } from '../../types/modelManagement';
@@ -94,6 +97,24 @@ export function AIAssistant({ onClosePanel, historyAsLeftSidebar = false }: AIAs
   const [isPlanListOpen, setIsPlanListOpen] = useState(false);
   const [isCompacting, setIsCompacting] = useState(false);
   const [input, setInput] = useState('');
+
+  // Receives prompts composed elsewhere (e.g. the result panel's AI fix button).
+  const aiComposeRequest = useUiStore((state) => state.aiComposeRequest);
+  const lastAiComposeIdRef = useRef(0);
+  useEffect(() => {
+    if (!aiComposeRequest || aiComposeRequest.id === lastAiComposeIdRef.current) {
+      return;
+    }
+    lastAiComposeIdRef.current = aiComposeRequest.id;
+    setInput(aiComposeRequest.text);
+    requestAnimationFrame(() => {
+      const inputEl = document.querySelector<HTMLTextAreaElement>(
+        `textarea[${DataAttributes.AI_INPUT}]`,
+      );
+      inputEl?.focus();
+      inputEl?.setSelectionRange(inputEl.value.length, inputEl.value.length);
+    });
+  }, [aiComposeRequest]);
 
   const setUserMentions = useCallback<Dispatch<SetStateAction<ChatUserMention[]>>>((value) => {
     const next =
@@ -180,8 +201,9 @@ export function AIAssistant({ onClosePanel, historyAsLeftSidebar = false }: AIAs
 
   const setModel = useCallback((value: string) => {
     setModelState(value);
+    if (value !== model) setConversationTokenCount(activeConversationId, null);
     setActivePrefs({ agent, model: value, thinkingMode });
-  }, [agent, thinkingMode, setActivePrefs]);
+  }, [agent, model, thinkingMode, activeConversationId, setConversationTokenCount, setActivePrefs]);
 
   const setThinkingMode = useCallback((value: ThinkingMode) => {
     setThinkingModeState(value);
@@ -235,10 +257,15 @@ export function AIAssistant({ onClosePanel, historyAsLeftSidebar = false }: AIAs
     if (!input.trim() || !modelOptions.some((m) => m.modelName === model)) return;
     const messageText = input.trim();
     const activeMentions = resolveMentionsInText(messageText, userMentionsRef.current);
+    const erFocus = useErQueryFocusStore.getState().focus;
     userHasScrolledUpRef.current = false;
-    submitMessage(messageText, activeMentions.length > 0 ? { userMentions: activeMentions } : undefined);
+    submitMessage(messageText, {
+      ...(activeMentions.length > 0 ? { userMentions: activeMentions } : {}),
+      ...(erFocus ? { erFocus } : {}),
+    });
     setInput('');
     setUserMentions([]);
+    if (erFocus) useErQueryFocusStore.getState().clear();
   }, [input, setInput, submitMessage, setUserMentions, modelOptions, model]);
 
   const chatMessages = chatMessagesToMessages(messages);

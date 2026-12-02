@@ -5,10 +5,12 @@ import dev.langchain4j.invocation.InvocationParameters;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.service.TokenStream;
 import edu.zsc.ai.agent.memory.ChatMemoryCompressor;
+import edu.zsc.ai.agent.memory.context.ConservativeTokenEstimator;
 import edu.zsc.ai.agent.tool.AgentToolTracker;
 import edu.zsc.ai.common.constant.AgentRuntimeLoggerNames;
 import edu.zsc.ai.common.enums.ai.ToolNameEnum;
 import edu.zsc.ai.config.ai.model.ModelIntegrationException;
+import edu.zsc.ai.config.ai.model.ModelPurpose;
 import edu.zsc.ai.context.AgentExecutionContext;
 import edu.zsc.ai.context.ModelContextScope;
 import edu.zsc.ai.domain.event.ChatCompletedEvent;
@@ -213,8 +215,19 @@ public class ChatStreamBridge {
                     thinkingText.length(),
                     responseText,
                     thinkingText);
-            publishChatCompleted(response, conversationId, session.parameters());
+            Integer contextTokens = modelRun == null ? null : modelRun.contextTokens(ModelPurpose.MAIN_CHAT);
+            if (contextTokens != null && response.aiMessage() != null
+                    && (StringUtils.isNotEmpty(response.aiMessage().text()) || response.aiMessage().hasToolExecutionRequests())) {
+                contextTokens = (int) Math.min(Integer.MAX_VALUE, (long) contextTokens
+                        + new ConservativeTokenEstimator().estimateMessage(response.aiMessage()));
+            }
+            publishChatCompleted(response, conversationId, session.parameters(), contextTokens);
             var metadata = buildDoneMetadata(conversationId, toolTracker);
+            if (contextTokens != null) {
+                metadata.put("contextTokens", contextTokens);
+                metadata.put("contextTokensEstimated", true);
+                metadata.put("maxContextTokens", modelRun.model(ModelPurpose.MAIN_CHAT).maxContextTokens());
+            }
             if (modelRun != null) { metadata.put("runId", modelRun.runId()); metadata.put("status", "SUCCEEDED"); }
             sink.tryEmitNext(ChatResponseBlock.doneBlock(metadata));
             sink.tryEmitComplete();
@@ -267,7 +280,7 @@ public class ChatStreamBridge {
      */
     private void publishChatCompleted(
             ChatResponse response,
-            Long conversationId, InvocationParameters parameters) {
+            Long conversationId, InvocationParameters parameters, Integer contextTokens) {
         Integer outputTokens = null;
         Integer totalTokens = null;
         if (response.tokenUsage() != null) {
@@ -285,7 +298,7 @@ public class ChatStreamBridge {
         }
 
         eventPublisher.publishEvent(
-                new ChatCompletedEvent(this, conversationId, outputTokens, totalTokens, parameters));
+                new ChatCompletedEvent(this, conversationId, outputTokens, totalTokens, parameters, contextTokens));
     }
 
     private Map<String, Object> buildDoneMetadata(Long conversationId, AgentToolTracker toolTracker) {

@@ -10,6 +10,7 @@ import edu.zsc.ai.agent.annotation.AgentTool;
 import edu.zsc.ai.agent.tool.ToolDescriptionParam;
 import edu.zsc.ai.agent.tool.message.ToolMessageSupport;
 import edu.zsc.ai.agent.tool.model.AgentToolResult;
+import edu.zsc.ai.common.constant.InvocationContextConstant;
 import edu.zsc.ai.common.constant.MemoryRecallConstant;
 import edu.zsc.ai.common.enums.ai.AgentModeEnum;
 import edu.zsc.ai.common.enums.ai.MemoryOperationEnum;
@@ -72,6 +73,8 @@ public class UpdateMemoryTool {
                     .title(title)
                     .content(content)
                     .reason(reason)
+                    .expectedWorkingMemoryUpdatedAt(expectedWorkingMemoryUpdatedAt(parameters))
+                    .expectedWorkingMemoryAbsent(expectedWorkingMemoryAbsent(parameters))
                     .build());
             AiMemory memory = mutationResult.getMemory();
 
@@ -102,6 +105,18 @@ public class UpdateMemoryTool {
             log.error("updateMemory failed", e);
             return AgentToolResult.fail("变更记忆失败。重试前检查记忆分类、目标 memoryId 和内容。");
         }
+    }
+
+    private String expectedWorkingMemoryUpdatedAt(InvocationParameters parameters) {
+        Object value = parameters == null
+                ? null : parameters.get(InvocationContextConstant.MEMORY_EXPECTED_UPDATED_AT);
+        return value == null ? null : String.valueOf(value);
+    }
+
+    private Boolean expectedWorkingMemoryAbsent(InvocationParameters parameters) {
+        Object value = parameters == null
+                ? null : parameters.get(InvocationContextConstant.MEMORY_EXPECTED_ABSENT);
+        return value == null ? null : Boolean.valueOf(String.valueOf(value));
     }
 
     public AgentToolResult updateMemory(

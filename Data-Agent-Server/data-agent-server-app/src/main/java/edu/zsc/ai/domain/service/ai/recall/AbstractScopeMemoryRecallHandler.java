@@ -44,6 +44,7 @@ public abstract class AbstractScopeMemoryRecallHandler extends AbstractHandler<M
         return MemoryRecallItem.builder()
                 .id(candidate.getId())
                 .scope(candidate.getScope())
+                .connectionId(candidate.getConnectionId()).databaseName(candidate.getDatabaseName()).schemaName(candidate.getSchemaName())
                 .memoryType(candidate.getMemoryType())
                 .subType(candidate.getSubType())
                 .title(candidate.getTitle())

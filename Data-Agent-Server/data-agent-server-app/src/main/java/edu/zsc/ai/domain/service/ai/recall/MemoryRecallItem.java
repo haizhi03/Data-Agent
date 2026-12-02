@@ -17,6 +17,12 @@ public class MemoryRecallItem {
 
     private String scope;
 
+    /** Database binding; language/format preferences remain global. */
+    private Long connectionId;
+    private String databaseName;
+    private String schemaName;
+
+
     private String memoryType;
 
     private String subType;

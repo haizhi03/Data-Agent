@@ -1,4 +1,4 @@
-import { Download, Eraser, FileCode2, FileText, FolderCog, FolderInput, FolderOpen, FolderPlus, ListFilter, MessageSquare, Pencil, Play, Plus, Table, Table2, Trash2, Upload, Waypoints } from 'lucide-react';
+import { Download, Eraser, FileCode2, FileText, FolderCog, FolderInput, FolderOpen, FolderPlus, GitCompareArrows, ListFilter, Pencil, Play, Plus, Table, Table2, TableProperties, Trash2, Upload, Waypoints } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
   ContextMenuContent,
@@ -23,10 +23,11 @@ interface NodeContextMenuContentProps {
   onSqlGenerator: (node: ExplorerNode) => void;
   onGenerateSql: (node: ExplorerNode, statementType: SqlStatementType) => void;
   onCreateTable: (node: ExplorerNode) => void;
+  onDesignTable: (node: ExplorerNode) => void;
   onOpenErDiagram: (node: ExplorerNode) => void;
+  onSchemaCompare: (node: ExplorerNode) => void;
   onViewDdl: (node: ExplorerNode) => void;
   onViewData: (node: ExplorerNode, highlightColumn?: string) => void;
-  onTableComment: (node: ExplorerNode) => void;
   onRename: (node: ExplorerNode) => void;
   onDelete: (node: ExplorerNode, type: ExplorerNodeType) => void;
   onImportData: (node: ExplorerNode) => void;
@@ -51,10 +52,11 @@ export function NodeContextMenuContent({
   onSqlGenerator,
   onGenerateSql,
   onCreateTable,
+  onDesignTable,
   onOpenErDiagram,
+  onSchemaCompare,
   onViewDdl,
   onViewData,
-  onTableComment,
   onRename,
   onDelete,
   onImportData,
@@ -185,6 +187,14 @@ export function NodeContextMenuContent({
         </ContextMenuItem>
       )}
 
+      {/* 1.4 Schema compare - read-only structure diff between two databases/schemas */}
+      {isConnected && (isDb || isSchema) && (
+        <ContextMenuItem onSelect={() => onSchemaCompare(node)}>
+          <GitCompareArrows className="w-3.5 h-3.5 mr-2" />
+          {t(I18N_KEYS.EXPLORER.SCHEMA_COMPARE)}
+        </ContextMenuItem>
+      )}
+
       {/* 1.6 Table groups - create manual or rule groups under the tables folder */}
       {isConnected && isTablesFolder && (
         <>
@@ -237,6 +247,13 @@ export function NodeContextMenuContent({
             </ContextMenuItem>
           </ContextMenuSubContent>
         </ContextMenuSub>
+      )}
+
+      {isConnected && node.type === ExplorerNodeType.TABLE && (
+        <ContextMenuItem onSelect={() => onDesignTable(node)}>
+          <TableProperties className="w-3.5 h-3.5 mr-2" />
+          {t(I18N_KEYS.EXPLORER.DESIGN_TABLE)}
+        </ContextMenuItem>
       )}
 
       {/* 3. View Data - for tables/views and their children */}
@@ -335,13 +352,9 @@ export function NodeContextMenuContent({
         </ContextMenuSub>
       )}
 
-      {/* 4. Table comment / rename - for tables */}
+      {/* 4. Rename - for tables */}
       {node.type === ExplorerNodeType.TABLE && (
         <>
-          <ContextMenuItem onSelect={() => onTableComment(node)}>
-            <MessageSquare className="w-3.5 h-3.5 mr-2" />
-            {t(I18N_KEYS.EXPLORER.EDIT_TABLE_COMMENT)}
-          </ContextMenuItem>
           <ContextMenuItem onSelect={() => onRename(node)}>
             <Pencil className="w-3.5 h-3.5 mr-2" />
             {t(I18N_KEYS.EXPLORER.RENAME_TABLE)}

@@ -103,6 +103,15 @@ public class ConversationWorkingMemoryDraft {
         private String exactValue;
         private String scopeRef;
         private String verifiedFrom;
+        private Long sourceMessageId;
+        private String toolResultId;
+        // Derived from the original tool call/result by the server, never trusted from model output.
+        private Long connectionId;
+        private String database;
+        private String schema;
+        private String observedAt;
+        private String sourceQuery;
+        private Boolean requiresRevalidation;
     }
 
     @Data

@@ -13,6 +13,13 @@ public class MemoryMutationRequest {
 
     private String scope;
 
+    /** Database binding; language/format preferences remain global. */
+    private Boolean clearDataScope;
+    private Long connectionId;
+    private String databaseName;
+    private String schemaName;
+
+
     private String memoryType;
 
     private String subType;
@@ -22,4 +29,13 @@ public class MemoryMutationRequest {
     private String content;
 
     private String reason;
+
+    private String expectedWorkingMemoryUpdatedAt;
+
+    private Boolean expectedWorkingMemoryAbsent;
+
+    /** Latest source message observed by a background extraction. Checked under the save lock. */
+    private Long expectedProcessedMessageId;
+
+    private edu.zsc.ai.domain.service.ai.model.MemoryBatchCommit batchCommit;
 }

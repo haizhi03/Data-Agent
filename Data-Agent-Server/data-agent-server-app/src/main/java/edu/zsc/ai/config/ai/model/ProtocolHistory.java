@@ -1,6 +1,7 @@
 package edu.zsc.ai.config.ai.model;
 
 import dev.langchain4j.data.message.*;
+import dev.langchain4j.model.chat.response.ChatResponse;
 import java.util.*;
 import dev.langchain4j.model.chat.response.ChatResponse;
 
@@ -12,7 +13,7 @@ public final class ProtocolHistory {
     static ChatResponse capture(ChatResponse response, ResolvedModelConfig config) {
         if (response == null || response.aiMessage() == null || config.apiStyle() != ModelApiStyle.OPENAI_CHAT_COMPLETIONS
                 || response.aiMessage().thinking() == null) return response;
-        return response.toBuilder().aiMessage(ProtocolStateCodec.attach(response.aiMessage(),config,ProtocolJson.array())).build();
+        return response.toBuilder().aiMessage(ProtocolStateCodec.attach(response.aiMessage(), config, ProtocolJson.array())).build();
     }
 
     public static List<ChatMessage> forTarget(List<ChatMessage> messages, ResolvedModelConfig config) {
@@ -22,6 +23,7 @@ public final class ProtocolHistory {
             if (message instanceof AiMessage ai) {
                 var state = ProtocolStateCodec.read(ai);
                 boolean legacyForeign = ai.attributes().containsKey("thinking_signature") || ai.attributes().containsKey("redacted_thinking");
+                // Unsourced reasoning from a preserved-thinking profile cannot be replayed safely.
                 boolean unknownThinking = state == null && config.apiStyle() == ModelApiStyle.OPENAI_CHAT_COMPLETIONS
                         && OpenAiChatCompatibility.rules(config).preserveThinking() && ai.thinking() != null;
                 result.add((state != null && !ProtocolStateCodec.matches(state, config)) || legacyForeign || unknownThinking

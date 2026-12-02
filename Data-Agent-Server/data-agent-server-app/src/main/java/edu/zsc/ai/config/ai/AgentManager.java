@@ -2,15 +2,23 @@ package edu.zsc.ai.config.ai;
 
 import dev.langchain4j.memory.chat.ChatMemoryProvider;
 import dev.langchain4j.model.chat.StreamingChatModel;
+import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.service.AiServices;
 import edu.zsc.ai.agent.PreparedReActAgent;
 import edu.zsc.ai.agent.ReActAgent;
 import edu.zsc.ai.agent.ReActAgentProvider;
+import edu.zsc.ai.agent.memory.ChatMemoryCompressor;
+import edu.zsc.ai.agent.memory.MemoryIdInfo;
+import edu.zsc.ai.agent.memory.MemoryIdUtil;
+import edu.zsc.ai.agent.memory.context.ContextBudget;
+import edu.zsc.ai.agent.memory.context.RequestContextPreparer;
 import edu.zsc.ai.common.enums.ai.AgentModeEnum;
 import edu.zsc.ai.common.enums.ai.AgentTypeEnum;
 import edu.zsc.ai.common.enums.ai.PromptEnum;
 import edu.zsc.ai.config.ai.model.ModelPurpose;
+import edu.zsc.ai.config.ai.model.ModelRunSnapshot;
 import edu.zsc.ai.config.ai.model.ModelRuntime;
+import edu.zsc.ai.context.AgentRequestContext;
 import edu.zsc.ai.domain.service.agent.systemprompt.SystemPromptAssemblyContext;
 import edu.zsc.ai.domain.service.agent.systemprompt.SystemPromptManager;
 import java.util.List;
@@ -34,6 +42,10 @@ public class AgentManager {
     private final SystemPromptManager systemPromptManager;
     private final TerminalToolResultPolicy terminalToolResultPolicy;
     private final ModelRuntime modelRuntime;
+    private final ChatMemoryCompressor chatMemoryCompressor;
+    private final RequestContextPreparer requestContextPreparer;
+    private final AiModelCatalog aiModelCatalog;
+    private final ErQueryFocusModelInjector erQueryFocusModelInjector;
 
     @Bean
     @Primary
@@ -58,23 +70,53 @@ public class AgentManager {
                             .availableSkills(agentSkillConfig.resolveAvailableSkills(AgentTypeEnum.MAIN, mode))
                             .build())
                     .renderedPrompt();
-            return new PreparedReActAgent(buildMainAgent(model, mode, systemPrompt), systemPrompt, promptLanguage);
+            return new PreparedReActAgent(buildMainAgent(model, modelName, mode, systemPrompt), systemPrompt, promptLanguage);
         };
     }
 
     private ReActAgent buildMainAgent(StreamingChatModel model,
+                                      String modelName,
                                       AgentModeEnum mode,
                                       String systemPrompt) {
         List<Object> tools = agentToolConfig.resolveMainTools(agentTools, mode);
         AgentToolConfig.ToolBundle toolBundle = agentToolConfig.buildToolBundle(tools);
-        StreamingChatModel effectiveModel = new TerminalToolAwareStreamingChatModel(model, terminalToolResultPolicy);
+        StreamingChatModel effectiveModel = new TerminalToolAwareStreamingChatModel(
+                model, terminalToolResultPolicy, erQueryFocusModelInjector);
+        var context = AgentRequestContext.snapshot();
+        ModelRunSnapshot modelRun = context == null ? null : context.getModelRunSnapshot();
 
         return AiServices.builder(ReActAgent.class)
                 .streamingChatModel(effectiveModel)
                 .systemMessage(systemPrompt)
                 .chatMemoryProvider(chatMemoryProvider)
+                .chatRequestTransformer((request, memoryId) -> prepareRequest(request, memoryId, modelName, modelRun))
                 .tools(toolBundle.executors(), toolBundle.immediateReturnToolNames())
                 .build();
+    }
+
+    private ChatRequest prepareRequest(ChatRequest request, Object memoryId, String fallbackModelName,
+                                       ModelRunSnapshot modelRun) {
+        MemoryIdInfo idInfo = MemoryIdUtil.parse(memoryId);
+        String modelName = idInfo == null || idInfo.modelName() == null ? fallbackModelName : idInfo.modelName();
+        ChatRequest effective = request;
+        if (idInfo != null) {
+            effective = request.toBuilder().messages(chatMemoryCompressor.compressIfNeeded(
+                    idInfo.conversationId(), modelName, request.messages())).build();
+        }
+        var budget = modelRun == null ? resolveBudget(modelName) : ContextBudget.forModel(modelRun.model(ModelPurpose.MAIN_CHAT));
+        var prepared = requestContextPreparer.prepareDetailed(effective, budget);
+        if (modelRun != null) {
+            modelRun.recordContextTokens(ModelPurpose.MAIN_CHAT, prepared.inputTokens().tokens());
+        }
+        return prepared.request();
+    }
+
+    private ContextBudget resolveBudget(String modelName) {
+        var context = AgentRequestContext.snapshot();
+        if (modelRuntime.enabled() && context != null && context.getModelRunSnapshot() != null) {
+            return ContextBudget.forModel(context.getModelRunSnapshot().model(ModelPurpose.MAIN_CHAT));
+        }
+        return ContextBudget.forLegacyModel(aiModelCatalog.resolve(modelName).getMaxContextTokens());
     }
 
     /**

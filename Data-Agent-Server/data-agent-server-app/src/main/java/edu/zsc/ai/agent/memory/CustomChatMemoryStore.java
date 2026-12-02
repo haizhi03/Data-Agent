@@ -1,10 +1,13 @@
 package edu.zsc.ai.agent.memory;
 
 import dev.langchain4j.data.message.ChatMessage;
-import dev.langchain4j.data.message.ChatMessageDeserializer;
 import dev.langchain4j.data.message.ChatMessageType;
 import dev.langchain4j.store.memory.chat.ChatMemoryStore;
 import edu.zsc.ai.domain.model.entity.ai.StoredChatMessage;
+import edu.zsc.ai.api.model.request.ErQueryFocus;
+import edu.zsc.ai.context.AgentRequestContext;
+import edu.zsc.ai.domain.model.entity.ai.StoredChatMessageCodec;
+import edu.zsc.ai.domain.service.agent.ErQueryFocusAttachment;
 import edu.zsc.ai.domain.service.ai.AiConversationService;
 import edu.zsc.ai.domain.service.ai.AiMessageService;
 import lombok.RequiredArgsConstructor;
@@ -40,11 +43,9 @@ public class CustomChatMemoryStore implements ChatMemoryStore {
         }
 
         List<ChatMessage> messages = stored.stream()
-                .map(item -> ChatMessageDeserializer.messageFromJson(item.getData()))
+                .map(item -> StoredChatMessageCodec.deserialize(item.getData()))
                 .toList();
-        List<ChatMessage> ordered = moveCompactionContextToFront(messages);
-
-        return compressor.compressIfNeeded(idInfo.conversationId(), idInfo.modelName(), ordered);
+        return moveCompactionContextToFront(messages);
     }
 
     static List<ChatMessage> moveCompactionContextToFront(List<ChatMessage> messages) {
@@ -89,10 +90,20 @@ public class CustomChatMemoryStore implements ChatMemoryStore {
                 .filter(CustomChatMemoryStore::shouldPersistRuntimeMessage)
                 .toList();
 
-        List<ChatMessage> toPersist = compressor.compressIfNeeded(
-                idInfo.conversationId(), idInfo.modelName(), persistableMessages);
+        aiMessageService.appendConversationMessages(idInfo.conversationId(), persistableMessages);
+        saveErFocus(idInfo.conversationId());
+    }
 
-        aiMessageService.replaceConversationMessages(idInfo.conversationId(), toPersist);
+    private void saveErFocus(Long conversationId) {
+        if (!AgentRequestContext.hasContext()) {
+            return;
+        }
+        ErQueryFocus focus = AgentRequestContext.get().getErFocus();
+        String attachment = ErQueryFocusAttachment.write(focus);
+        if (attachment == null) {
+            return;
+        }
+        aiMessageService.saveErFocusOnLatestUserMessage(conversationId, attachment);
     }
 
     static boolean shouldPersistRuntimeMessage(ChatMessage message) {
@@ -111,6 +122,7 @@ public class CustomChatMemoryStore implements ChatMemoryStore {
         aiConversationService.checkAccess(idInfo.userId(), idInfo.conversationId());
 
         int deletedCount = aiMessageService.removeByConversationId(idInfo.conversationId());
+        compressor.forgetConversation(idInfo.conversationId());
         log.debug("Deleted {} messages for conversation {}", deletedCount, idInfo.conversationId());
     }
 }

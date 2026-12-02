@@ -104,13 +104,19 @@ final class MemoryPromptProjectionSupport {
             }
         }
         label.append("] ");
-        return label + StringUtils.defaultString(memory.getContent());
+        label.append("[memoryId=").append(memory.getId()).append("] ");
+        if ("GOLDEN_SQL_CASE".equals(memory.getMemoryType())) {
+            return label + StringUtils.defaultIfBlank(memory.getTitle(), "SQL 案例")
+                    + "（历史参考；需要完整 SQL 时调用 readMemoryDetail(memoryId)，执行前确认当前数据库范围和结构）";
+        }
+        return label + StringUtils.abbreviate(StringUtils.defaultString(memory.getContent()), 500)
+                + (StringUtils.length(memory.getContent()) > 500 ? "（详情调用 readMemoryDetail）" : "");
     }
 
     private static String renderScopeHintLine(MemoryRecallItem memory) {
         if (memory == null) {
             return PromptConstant.NONE;
         }
-        return StringUtils.defaultIfBlank(StringUtils.trim(memory.getContent()), PromptConstant.NONE);
+        return renderMemoryLine(memory);
     }
 }

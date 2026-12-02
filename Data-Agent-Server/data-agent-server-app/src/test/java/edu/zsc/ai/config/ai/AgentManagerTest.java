@@ -49,17 +49,17 @@ class AgentManagerTest {
     }
 
     @Test
-    void mainAgentDoesNotAppendRuntimeContextSuffixToModelPrompt() throws IOException {
+    void mainAgentUsesTransientRuntimeContextAndRequestPreparation() throws IOException {
         String agentManagerSource = Files.readString(Path.of(
                 "src/main/java/edu/zsc/ai/config/ai/AgentManager.java"));
         String chatSessionFactorySource = Files.readString(Path.of(
                 "src/main/java/edu/zsc/ai/domain/service/agent/ChatSessionFactory.java"));
 
-        assertFalse(agentManagerSource.contains("systemMessageTransformer"));
         assertFalse(agentManagerSource.contains("runtimeSystemPromptSuffix"));
+        assertTrue(agentManagerSource.contains("chatRequestTransformer"));
         assertFalse(chatSessionFactorySource.contains("runtimeSystemPromptSuffix"));
-        assertFalse(chatSessionFactorySource.contains("runtimeContextManager.render"));
-        assertFalse(chatSessionFactorySource.contains("memoryContextService.loadPromptContext"));
+        assertTrue(chatSessionFactorySource.contains("runtimeContextManager.render"));
+        assertTrue(chatSessionFactorySource.contains("memoryContextService.loadPromptContext"));
     }
 
     /**

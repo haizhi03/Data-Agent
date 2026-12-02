@@ -19,11 +19,22 @@ import edu.zsc.ai.context.AgentRequestContext;
 import edu.zsc.ai.context.AgentRequestContextInfo;
 import edu.zsc.ai.context.RequestContext;
 import edu.zsc.ai.context.RequestContextInfo;
+import edu.zsc.ai.api.model.request.ErQueryFocus;
+import edu.zsc.ai.common.constant.ResponseCode;
+import edu.zsc.ai.common.constant.ResponseMessageKey;
+import edu.zsc.ai.domain.exception.BusinessException;
 import edu.zsc.ai.domain.model.entity.ai.AiConversation;
+import edu.zsc.ai.domain.service.agent.runtimecontext.RuntimeContextAssemblyContext;
+import edu.zsc.ai.domain.service.agent.runtimecontext.RuntimeContextManager;
 import edu.zsc.ai.domain.service.agent.runtimecontext.strategy.ConnectionSummary;
 import edu.zsc.ai.domain.service.ai.AiConversationService;
+import edu.zsc.ai.domain.service.ai.MemoryContextService;
+import edu.zsc.ai.domain.service.ai.model.MemoryPromptContext;
+import edu.zsc.ai.domain.service.db.ConnectionAccessService;
 import edu.zsc.ai.domain.service.db.DbConnectionService;
 import edu.zsc.ai.util.ConnectionIdUtil;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -49,6 +60,10 @@ public class ChatSessionFactory {
     private final DbConnectionService dbConnectionService;
     private final AiModelCatalog aiModelCatalog;
     private final ModelRuntime modelRuntime;
+    private final MemoryContextService memoryContextService;
+    private final RuntimeContextManager runtimeContextManager;
+    private final ConnectionAccessService connectionAccessService;
+    private final ErQueryFocusResolver erQueryFocusResolver;
 
     /**
      * Build a ChatSession from an incoming ChatRequest.
@@ -90,11 +105,13 @@ public class ChatSessionFactory {
                 invocationContext.put(InvocationContextConstant.READABLE_CONNECTION_IDS, readableConnCsv);
             }
             InvocationParameters parameters = InvocationParameters.from(invocationContext);
+            String userMessage = rememberErFocus(request);
             RequestContextInfo requestContextSnapshot = RequestContext.snapshot();
             AgentRequestContextInfo agentRequestContextSnapshot = AgentRequestContext.snapshot();
 
             return new ChatSession(modelName, agentMode, agent, memoryId,
-                    request.getMessage(), parameters, conversationId, requestContextSnapshot, agentRequestContextSnapshot);
+                    enrichUserMessage(request, conversationId, userMessage), parameters, conversationId,
+                    requestContextSnapshot, agentRequestContextSnapshot);
         } finally {
             restoreContexts(previousRequestContext, previousAgentRequestContext);
         }
@@ -142,11 +159,53 @@ public class ChatSessionFactory {
             String continuation = "Continue analyzing the user's request and create a structured execution plan.";
 
             return new ChatSession(original.modelName(), AgentModeEnum.PLAN, planAgent,
-                    original.memoryId(), continuation, planParams,
+                    original.memoryId(), enrichUserMessage(request, original.conversationId(), continuation), planParams,
                     original.conversationId(), RequestContext.snapshot(), AgentRequestContext.snapshot());
         } finally {
             restoreContexts(previousRequestContext, previousAgentRequestContext);
         }
+    }
+
+    private String enrichUserMessage(ChatRequest request, Long conversationId, String userMessage) {
+        try {
+            MemoryPromptContext memoryContext = memoryContextService.loadPromptContext(
+                    RequestContext.getUserId(), conversationId, request.getMessage());
+            RuntimeContextAssemblyContext assemblyContext = RuntimeContextAssemblyContext.builder()
+                    .language(request.getLanguage())
+                    .currentDate(LocalDate.now())
+                    .timezone(ZoneId.systemDefault().getId())
+                    .memoryPromptContext(memoryContext == null ? MemoryPromptContext.builder().build() : memoryContext)
+                    .userMentions(request.getUserMentions() == null ? List.of() : request.getUserMentions())
+                    .build();
+            var rendered = runtimeContextManager.render(assemblyContext);
+            if (rendered == null || rendered.renderedPrompt() == null || rendered.renderedPrompt().isBlank()) {
+                return userMessage;
+            }
+            return rendered.renderedPrompt()
+                    + "\n\n---\n当前用户原文（唯一当前任务事实与范围，优先于上述派生上下文）：\n"
+                    + userMessage;
+        } catch (Exception e) {
+            log.warn("Failed to render runtime context, sending original user message: conversationId={}",
+                    conversationId, e);
+            return userMessage;
+        }
+    }
+
+    private String rememberErFocus(ChatRequest request) {
+        ErQueryFocus focus = request.getErFocus();
+        if (focus == null || focus.getTables() == null || focus.getTables().isEmpty()) {
+            return request.getMessage();
+        }
+        if (focus.getConnectionId() == null) {
+            throw new BusinessException(ResponseCode.PARAM_ERROR, ResponseMessageKey.CONNECTION_ACCESS_DENIED_MESSAGE);
+        }
+        connectionAccessService.assertReadable(focus.getConnectionId());
+        ErQueryFocus resolved = erQueryFocusResolver.resolve(focus);
+        AgentRequestContextInfo current = AgentRequestContext.get();
+        if (current != null) {
+            AgentRequestContext.set(current.toBuilder().erFocus(resolved).build());
+        }
+        return request.getMessage();
     }
 
     private String resolveModel(String model) {

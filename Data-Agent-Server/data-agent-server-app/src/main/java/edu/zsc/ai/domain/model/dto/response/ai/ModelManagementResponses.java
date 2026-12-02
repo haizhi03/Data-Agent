@@ -6,7 +6,9 @@ import java.util.List;
 public final class ModelManagementResponses {
     private ModelManagementResponses() {}
     public record Status(boolean enabled, boolean persistent, boolean canManage, boolean credentialStorageReady) {}
-    public record ConnectionTest(boolean success, String code, long elapsedMs) {}
+    public record ConnectionTest(boolean success, String code, long elapsedMs,Integer upstreamStatus,String upstreamCode) {
+        public ConnectionTest(boolean success,String code,long elapsedMs){this(success,code,elapsedMs,null,null);}
+    }
     public record Setup(Connection connection, Model model, List<Binding> bindings) {}
     public record Connection(String id, String code, String name, String provider, ModelApiStyle apiStyle, String endpoint,
                              String requestUrl, String compatibilityProfile, String authType, boolean hasCredential,

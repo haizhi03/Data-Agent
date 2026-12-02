@@ -3,7 +3,7 @@ package edu.zsc.ai.domain.service.ai.autowrite;
 import edu.zsc.ai.domain.service.ai.model.MemoryWriteContext;
 
 /**
- * Internal background writer that updates conversation memory through readMemory/updateMemory tools.
+ * Generates a bounded JSON draft, validates it locally, then conditionally saves it.
  */
 public interface ConversationMemoryWriter {
 
