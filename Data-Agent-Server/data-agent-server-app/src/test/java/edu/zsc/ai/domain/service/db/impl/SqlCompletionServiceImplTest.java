@@ -29,12 +29,16 @@ class SqlCompletionServiceImplTest {
     Dm8Plugin dm;
     Connection connection;
     SqlCompletionServiceImpl service;
+    SqlSnippetService snippets;
     MockedStatic<DefaultPluginManager> managers;
     MockedStatic<ActiveConnectionRegistry> registry;
     @BeforeEach void setup() {
         connections = mock(ConnectionService.class); access = mock(ConnectionAccessService.class);
         DbConnectionService configs = mock(DbConnectionService.class);
         when(configs.getById(1L)).thenReturn(DbConnection.builder().id(1L).dbType("dm").build());
+        snippets = mock(SqlSnippetService.class);
+        when(snippets.effectiveSnippets(any())).thenReturn(SqlSnippetTemplates.defaults("dm"));
+        when(snippets.defaultSnippets(any())).thenReturn(SqlSnippetTemplates.defaults("dm"));
         var manager = mock(DefaultPluginManager.class); dm = spy(new Dm8Plugin());
         doReturn(new CompletionFunctionCatalog(dm.functionTemplates(),null,false)).when(dm).functionCatalog(any());
         doReturn(List.of()).when(dm).completionPackages(any(),any());
@@ -58,7 +62,7 @@ class SqlCompletionServiceImplTest {
         when(columns.getColumns(connection, null, "APP", "DEPARTMENT")).thenReturn(fields("ID", "TITLE"));
         managers = mockStatic(DefaultPluginManager.class); managers.when(DefaultPluginManager::getInstance).thenReturn(manager);
         registry = mockStatic(ActiveConnectionRegistry.class); registry.when(() -> ActiveConnectionRegistry.getOwnedConnection(db)).thenReturn(active);
-        service = new SqlCompletionServiceImpl(connections, configs, access, new SqlCompletionMetadataCache());
+        service = new SqlCompletionServiceImpl(connections, configs, access, new SqlCompletionMetadataCache(), snippets);
     }
     @AfterEach void close() { registry.close(); managers.close(); }
     static List<ColumnMetadata> fields(String... names) {
@@ -132,9 +136,9 @@ class SqlCompletionServiceImplTest {
         assertFalse(complete("sel|").items().isEmpty()); verifyNoInteractions(connections); verify(access, times(2)).assertReadable(1L);
     }
     @Test void conditionalSelectTemplateProvidesTableThenConditionTabStops() {
-        var template = kind("selc|", "SNIPPET").stream().filter(i -> i.label().equals("selc")).findFirst().orElseThrow();
+        var template = kind("cte|", "SNIPPET").stream().filter(i -> i.label().equals("cte")).findFirst().orElseThrow();
         assertTrue(template.snippet());
-        assertEquals("SELECT COUNT(*)\nFROM ${1:table}\nWHERE ${2:condition};", apply("selc|", template));
+        assertEquals("WITH ${1:name} AS (\n  SELECT ${2:columns}\n  FROM ${3:table}\n)\nSELECT *\nFROM ${1:name};", apply("cte|", template));
     }
     @Test void offlineDatabaseRetainsStaticCandidates() {
         when(connections.openConnection(db)).thenThrow(new IllegalStateException("offline"));

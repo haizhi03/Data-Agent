@@ -44,4 +44,10 @@ public class ResponseMessageKey {
     public static final String ORG_MEMBER_NOT_FOUND = "error.org.member.not.found";
     public static final String ORG_LAST_ADMIN_FORBIDDEN = "error.org.last.admin.forbidden";
     public static final String ORG_REMOVE_ADMIN_FORBIDDEN = "error.org.remove.admin.forbidden";
+
+    public static final String SQL_SNIPPET_TRIGGER_REQUIRED = "error.sql.snippet.trigger.required";
+    public static final String SQL_SNIPPET_NOT_FOUND = "error.sql.snippet.not.found";
+    public static final String SQL_SNIPPET_NOT_BELONG = "error.sql.snippet.not.belong";
+    public static final String SQL_SNIPPET_TRIGGER_EXISTS = "error.sql.snippet.trigger.exists";
+    public static final String SQL_SNIPPET_LIMIT = "error.sql.snippet.limit";
 }

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SqlCompletionItem, SqlCompletionParams, SqlCompletionResponse } from '../../../types/sql';
-import { completionSortText, completionWord, SqlCompletionSession, staticCompletions, type CancellationToken } from './sqlCompletion';
+import { completionSortText, completionWord, fuzzyMatchScore, SqlCompletionSession, staticCompletions, type CancellationToken } from './sqlCompletion';
 const item = (label: string, overrides: Partial<SqlCompletionItem> = {}): SqlCompletionItem => ({
   label, kind: 'COLUMN', insertText: label, filterText: label, replaceStart: 9, replaceEnd: 9, rank: 0, snippet: false, ...overrides,
 });
@@ -23,6 +23,22 @@ async function request(session: SqlCompletionSession, requestParams = params(), 
 }
 
 describe('replacement and static dictionary', () => {
+  it('matches prefixes, substrings and multi-word initials but rejects noisy out-of-order subsequences', () => {
+    // Prefix tier.
+    expect(fuzzyMatchScore('DELETE', 'd')).toBeGreaterThanOrEqual(0);
+    expect(fuzzyMatchScore('DAY', 'd')).toBeGreaterThanOrEqual(0);
+    // Substring tier: "d" surfaces DATEDIFF, MOD, RAND, LAST_DAY.
+    expect(fuzzyMatchScore('DATEDIFF', 'd')).toBeGreaterThanOrEqual(0);
+    expect(fuzzyMatchScore('MOD', 'd')).toBeGreaterThanOrEqual(0);
+    expect(fuzzyMatchScore('LAST_DAY', 'd')).toBeGreaterThanOrEqual(0);
+    // Initials tier: multi-word labels.
+    expect(fuzzyMatchScore('STR_TO_DATE', 'std')).toBeGreaterThanOrEqual(0);
+    // Out-of-order subsequences are NOT matched: "ali" must not match LOCALTIMESTAMP.
+    expect(fuzzyMatchScore('LOCALTIMESTAMP', 'ali')).toBe(-1);
+    // No match at all.
+    expect(fuzzyMatchScore('COUNT', 'zzz')).toBe(-1);
+  });
+
   it('covers the complete quoted identifier while keeping only the prefix before the cursor', () => {
     const sql = 'SELECT e."First Old" FROM EMPLOYEE e';
     const word = completionWord(sql, sql.indexOf('Old'));
@@ -50,9 +66,9 @@ describe('replacement and static dictionary', () => {
     expect(staticCompletions(dictionary, 'SELECT * FROM EMPLOYEE, ', 24).items).toEqual([]);
     expect(staticCompletions(dictionary, 'SELECT e.', 9).items).toEqual([]);
   });
-  it('leaves clause keywords to the backend and restricts local functions to expressions', () => {
+  it('leaves clause keywords to the backend and surfaces functions at statement start like DBX', () => {
     const dictionary = [item('CREATE',{kind:'KEYWORD'}),item('WHERE',{kind:'KEYWORD'}),item('UPPER',{kind:'FUNCTION'}),item('SELECT',{kind:'KEYWORD'})];
-    expect(staticCompletions(dictionary,'',0).items.map(i => i.label)).toEqual(['CREATE','SELECT']);
+    expect(staticCompletions(dictionary,'',0).items.map(i => i.label)).toEqual(['CREATE','UPPER','SELECT']);
     expect(staticCompletions(dictionary,'SELECT UP',9).items.map(i => i.label)).toEqual(['UPPER']);
     const order='SELECT * FROM EMPLOYEE ORDER BY ID ';
     expect(staticCompletions(dictionary,order,order.length).items).toEqual([]);

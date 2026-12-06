@@ -4,6 +4,7 @@ import { Dialog } from "./components/ui/Dialog";
 import { LoginModal } from "./components/common/LoginModal";
 import { RegisterModal } from "./components/common/RegisterModal";
 import { SettingsModal } from "./components/common/SettingsModal";
+import { SqlSnippetDialogRoot } from "./components/common/SqlSnippetDialog";
 import { ThemeProvider } from "./hooks/useTheme";
 import { Header } from "./components/layouts/Header";
 import { ToastContainer } from "./components/ui/Toast";
@@ -250,6 +251,7 @@ function App() {
                     </Dialog>
                     <ToastContainer />
                     <SettingsModal />
+                    <SqlSnippetDialogRoot />
                 </div>
             </Router>
         </ThemeProvider>

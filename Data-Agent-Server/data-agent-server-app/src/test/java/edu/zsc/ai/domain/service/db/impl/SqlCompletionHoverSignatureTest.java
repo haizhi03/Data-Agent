@@ -28,12 +28,16 @@ class SqlCompletionHoverSignatureTest {
     Dm8Plugin dm;
     Connection connection;
     SqlCompletionServiceImpl service;
+    SqlSnippetService snippets;
     MockedStatic<DefaultPluginManager> managers;
     MockedStatic<ActiveConnectionRegistry> registry;
     @BeforeEach void setup() {
         connections = mock(ConnectionService.class); access = mock(ConnectionAccessService.class);
         DbConnectionService configs = mock(DbConnectionService.class);
         when(configs.getById(1L)).thenReturn(DbConnection.builder().id(1L).dbType("dm").name("本地DM").build());
+        snippets = mock(SqlSnippetService.class);
+        when(snippets.effectiveSnippets(any())).thenReturn(List.of());
+        when(snippets.defaultSnippets(any())).thenReturn(List.of());
         var manager = mock(DefaultPluginManager.class); dm = spy(new Dm8Plugin());
         doReturn(new CompletionFunctionCatalog(dm.functionTemplates(),null,false)).when(dm).functionCatalog(any());
         doReturn(List.of()).when(dm).completionPackages(any(),any());
@@ -58,7 +62,7 @@ class SqlCompletionHoverSignatureTest {
         when(columns.getColumns(connection, null, "APP", "Mixed Table")).thenReturn(fields("ID", "First Name"));
         managers = mockStatic(DefaultPluginManager.class); managers.when(DefaultPluginManager::getInstance).thenReturn(manager);
         registry = mockStatic(ActiveConnectionRegistry.class); registry.when(() -> ActiveConnectionRegistry.getOwnedConnection(db)).thenReturn(active);
-        service = new SqlCompletionServiceImpl(connections, configs, access, new SqlCompletionMetadataCache());
+        service = new SqlCompletionServiceImpl(connections, configs, access, new SqlCompletionMetadataCache(), snippets);
     }
     @AfterEach void close() { registry.close(); managers.close(); }
     static List<ColumnMetadata> fields(String... names) {

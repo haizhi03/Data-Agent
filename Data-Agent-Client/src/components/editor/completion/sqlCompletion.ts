@@ -7,6 +7,34 @@ export interface CancellationToken {
 export type CompletionTransport = (params: SqlCompletionParams, signal: AbortSignal) => Promise<SqlCompletionResponse>;
 const empty = (): SqlCompletionResponse => ({ items: [], incomplete: false });
 
+/**
+ * DBX-style multi-tier fuzzy match score. Returns -1 when nothing matches,
+ * otherwise a positive score where higher is a better match:
+ * exact (3000) > initials (2400) > prefix (2000) > substring (900).
+ *
+ * Mirrors the backend `SqlCompletionServiceImpl.fuzzyScore` so a short prefix
+ * surfaces keywords, functions and columns by substring / initials, not just
+ * by prefix — matching DBX's completion breadth. Out-of-order fuzzy matching is
+ * deliberately omitted to avoid noisy cross-word matches (e.g. "ali" -> LOCALTIMESTAMP).
+ */
+export function fuzzyMatchScore(candidate: string, prefix: string): number {
+  if (!prefix) return 1;
+  const c = candidate.toLowerCase();
+  const p = prefix.toLowerCase();
+  if (c === p) return 3000 - c.length;
+  if (c.startsWith(p)) return 2000 - c.length;
+  const initials = c
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+    .map((w) => w[0])
+    .join('');
+  if (initials && initials.startsWith(p)) return 2400 - c.length;
+  const substring = c.indexOf(p);
+  if (substring >= 0) return 900 - c.length;
+  return -1;
+}
+
 /** UTF-16 offsets match Monaco and the Java API. Quoted identifiers may contain doubled quotes/spaces. */
 export function completionWord(sql: string, cursor: number) {
   let start = cursor, end = cursor, prefixEnd = cursor, quoted = false, suppressed = false;
@@ -73,8 +101,8 @@ export function staticCompletions(dictionary: SqlCompletionItem[], sql: string, 
     'ELSE', 'SET', 'VALUES', 'BETWEEN', 'LIKE', 'IN', 'IS', 'RETURN', 'IF', 'ELSIF', 'WHILE', '(', ',', '=', '>', '<', '+', '-', '*', '/', ':'].includes(last ?? '');
   return { items: dictionary.filter(item => (statement || item.kind !== 'SNIPPET') && (!functionOnly || item.kind === 'FUNCTION')
     && (item.kind === 'KEYWORD' ? statement && statementKeywords.has(item.label.toUpperCase())
-      : item.kind === 'FUNCTION' ? !statement && (functionOnly || expressionStart) : true)
-    && item.filterText.toLowerCase().startsWith(word.prefix.toLowerCase()))
+      : item.kind === 'FUNCTION' ? (statement || functionOnly || expressionStart) : true)
+    && fuzzyMatchScore(item.filterText, word.prefix) >= 0)
     .map(item => ({ ...item, replaceStart: word.start, replaceEnd: word.end,
       insertText: item.kind === 'FUNCTION' && /^\s*\(/.test(sql.slice(word.end)) ? item.label : item.insertText,
       snippet: item.kind === 'FUNCTION' && /^\s*\(/.test(sql.slice(word.end)) ? false : item.snippet })), incomplete: false };
@@ -122,8 +150,9 @@ export class SqlCompletionSession {
       if (!current()) return empty();
       const cached = this.cache.get(key);
       if (cached && cached.expires > Date.now() && !cached.result.incomplete && word.prefix.startsWith(cached.prefix)) {
-        return { items: cached.result.items.filter(item => word.quoted ? item.filterText.slice(1, -1).replace(/""/g, '"').startsWith(word.prefix)
-          : item.filterText.toLowerCase().startsWith(word.prefix.toLowerCase()))
+        return { items: cached.result.items.filter(item => word.quoted
+          ? item.filterText.slice(1, -1).replace(/""/g, '"').startsWith(word.prefix)
+          : fuzzyMatchScore(item.filterText, word.prefix) >= 0)
           .map(item => ({ ...item, replaceStart: word.start, replaceEnd: word.end })), incomplete: false };
       }
       await new Promise<void>(resolve => {
