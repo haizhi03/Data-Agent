@@ -9,6 +9,7 @@ import { EXPLORER_SQL_OBJECT_CHANGED } from '../../constants/explorer';
 import { SqlCompletionSession, staticCompletions, completionSortText } from './completion/sqlCompletion';
 import { parameterSpans } from './completion/sqlSignatureHelp';
 import { SqlCompletionDictionary } from './completion/sqlCompletionDictionary';
+import { splitSqlSpans } from '../../utils/sqlRunner';
 import './MonacoEditor.css';
 
 // Configure Monaco CDN
@@ -27,6 +28,21 @@ export interface MonacoEditorHandle {
    * Programmatically set editor content
    */
   setValue(value: string): void;
+
+  /** Replace the current selection; returns false when nothing is selected. */
+  replaceSelection(text: string): boolean;
+
+  /**
+   * Replace the statement under the cursor when there is no selection.
+   * Used by the "apply rewrite" action after a failed query.
+   */
+  replaceStatementAtCursor(text: string): boolean;
+
+  /**
+   * Text that a replace would overwrite: the current selection, otherwise the
+   * statement under the cursor. Null when neither can be resolved.
+   */
+  getReplaceTarget(): { text: string; source: 'selection' | 'statement' } | null;
 }
 
 interface SqlCompletionContext {
@@ -43,6 +59,10 @@ interface MonacoEditorProps {
   height?: string | number;
   diagnostics?: SqlSyntaxError[];
   completionContext?: SqlCompletionContext;
+  /** Invoked by the "explain SQL" context-menu action / Ctrl+Shift+E. */
+  onExplainSql?: (payload: { sql: string; hasSelection: boolean }) => void;
+  /** MySQL comment/escape rules for statement splitting (default: standard SQL). */
+  mysql?: boolean;
 }
 
 const COMPLETION_KIND_MAP: Record<SqlCompletionKind, string> = {
@@ -94,12 +114,18 @@ export const MonacoEditor = forwardRef<MonacoEditorHandle, MonacoEditorProps>(
     height = '100%',
     diagnostics = [],
     completionContext,
+    onExplainSql,
+    mysql = false,
   }, ref) => {
 
     const { theme: appTheme } = useTheme();
     const { t } = useTranslation();
     const translateRef = useRef(t);
     translateRef.current = t;
+    const explainSqlRef = useRef(onExplainSql);
+    explainSqlRef.current = onExplainSql;
+    const mysqlRef = useRef(mysql);
+    mysqlRef.current = mysql;
     const editorRef = useRef<any>(null);
     const monacoRef = useRef<any>(null);
     const completionContextRef = useRef<SqlCompletionContext | undefined>(completionContext);
@@ -363,6 +389,71 @@ export const MonacoEditor = forwardRef<MonacoEditorHandle, MonacoEditorProps>(
         if (editorRef.current) {
           editorRef.current.setValue(newValue);
         }
+      },
+      replaceSelection(text: string): boolean {
+        const editor = editorRef.current;
+        const selection = editor?.getSelection();
+        if (!editor || !selection || selection.isEmpty()) return false;
+        editor.executeEdits('explain-sql', [{ range: selection, text, forceMoveMarkers: true }]);
+        editor.focus();
+        return true;
+      },
+      replaceStatementAtCursor(text: string): boolean {
+        const editor = editorRef.current;
+        const model = editor?.getModel();
+        const position = editor?.getPosition();
+        if (!editor || !model || !position) return false;
+        const value = model.getValue();
+        const offset = model.getOffsetAt(position);
+        const span = splitSqlSpans(value, mysqlRef.current)
+          .find((candidate) => offset >= candidate.start && offset <= candidate.end);
+        if (!span) return false;
+        // Include the existing terminator in the replaced range. Otherwise a rewrite that
+        // already ends in ";" leaves ";;", and one ending in "--" comments the old ";" out.
+        let terminatorIndex = span.end;
+        while (terminatorIndex < value.length
+          && (value[terminatorIndex] === ' ' || value[terminatorIndex] === '\t')) {
+          terminatorIndex += 1;
+        }
+        const hasTerminator = value[terminatorIndex] === ';';
+        const endOffset = hasTerminator ? terminatorIndex + 1 : span.end;
+        const trimmed = text.trimEnd();
+        const needsTerminator = hasTerminator && !trimmed.endsWith(';');
+        const lastLine = trimmed.slice(trimmed.lastIndexOf('\n') + 1);
+        const insertion = needsTerminator
+          ? (/(^|\s)(--|#)/.test(lastLine) ? `${trimmed}\n;` : `${text};`)
+          : text;
+        const start = model.getPositionAt(span.start);
+        const end = model.getPositionAt(endOffset);
+        editor.executeEdits('explain-sql', [{
+          range: {
+            startLineNumber: start.lineNumber,
+            startColumn: start.column,
+            endLineNumber: end.lineNumber,
+            endColumn: end.column,
+          },
+          text: insertion,
+          forceMoveMarkers: true,
+        }]);
+        editor.focus();
+        return true;
+      },
+      getReplaceTarget(): { text: string; source: 'selection' | 'statement' } | null {
+        const editor = editorRef.current;
+        const model = editor?.getModel();
+        if (!editor || !model) return null;
+        const selection = editor.getSelection();
+        if (selection && !selection.isEmpty()) {
+          return { text: model.getValueInRange(selection), source: 'selection' };
+        }
+        const position = editor.getPosition();
+        if (!position) return null;
+        const offset = model.getOffsetAt(position);
+        const value = model.getValue();
+        const span = splitSqlSpans(value, mysqlRef.current)
+          .find((candidate) => offset >= candidate.start && offset <= candidate.end);
+        if (!span) return null;
+        return { text: value.slice(span.start, span.end), source: 'statement' };
       }
     }), []);
 
@@ -381,6 +472,84 @@ export const MonacoEditor = forwardRef<MonacoEditorHandle, MonacoEditorProps>(
           // The pinned 0.43 runtime accepts a boolean; installed 0.55 typings use a string.
           editorRef.current.updateOptions({ wordBasedSuggestions: false });
           registerLanguageProviders(monaco);
+          editorRef.current.addAction({
+            id: 'explain-sql',
+            label: translateRef.current('ai.explain_sql'),
+            keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyE],
+            contextMenuGroupId: 'navigation',
+            contextMenuOrder: 1,
+            run: (editor: any) => {
+              const model = editor.getModel();
+              if (!model) return;
+              const selection = editor.getSelection();
+              const hasSelection = !!selection && !selection.isEmpty();
+              // Same scope rule as the AI menu: selection first, otherwise the statement under the cursor.
+              let sql = hasSelection ? model.getValueInRange(selection) : '';
+              if (!hasSelection) {
+                const position = editor.getPosition();
+                const offset = position ? model.getOffsetAt(position) : -1;
+                const span = splitSqlSpans(model.getValue(), mysqlRef.current)
+                  .find((candidate) => offset >= candidate.start && offset <= candidate.end);
+                sql = span ? model.getValue().slice(span.start, span.end) : '';
+              }
+              if (!sql.trim()) return;
+              explainSqlRef.current?.({ sql, hasSelection });
+            },
+          });
+          editorRef.current.addAction({
+            id: 'select-current-statement',
+            label: translateRef.current('ai.select_current_statement'),
+            keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyA],
+            contextMenuGroupId: 'navigation',
+            contextMenuOrder: 2,
+            run: () => {
+              const model = editorRef.current?.getModel();
+              const position = editorRef.current?.getPosition();
+              if (!model || !position) return;
+              const offset = model.getOffsetAt(position);
+              const span = splitSqlSpans(model.getValue(), mysqlRef.current)
+                .find((candidate) => offset >= candidate.start && offset <= candidate.end);
+              if (!span) return;
+              const start = model.getPositionAt(span.start);
+              const end = model.getPositionAt(span.end);
+              editorRef.current?.setSelection({
+                startLineNumber: start.lineNumber,
+                startColumn: start.column,
+                endLineNumber: end.lineNumber,
+                endColumn: end.column,
+              });
+            },
+          });
+
+          // Hint which statement the AI actions will use (DBX/DataGrip style).
+          let statementHighlight: string[] = [];
+          const refreshStatementHighlight = () => {
+            const model = editorRef.current?.getModel();
+            if (!model) return;
+            const selection = editorRef.current?.getSelection();
+            if (selection && !selection.isEmpty()) {
+              statementHighlight = editorRef.current!.deltaDecorations(statementHighlight, []);
+              return;
+            }
+            const position = editorRef.current?.getPosition();
+            if (!position) return;
+            const offset = model.getOffsetAt(position);
+            const span = splitSqlSpans(model.getValue(), mysqlRef.current)
+              .find((candidate) => offset >= candidate.start && offset <= candidate.end);
+            if (!span) {
+              statementHighlight = editorRef.current!.deltaDecorations(statementHighlight, []);
+              return;
+            }
+            const start = model.getPositionAt(span.start);
+            const end = model.getPositionAt(span.end);
+            statementHighlight = editorRef.current!.deltaDecorations(statementHighlight, [{
+              range: new monaco.Range(start.lineNumber, 1, end.lineNumber, 1),
+              options: { isWholeLine: true, className: 'sql-statement-highlight' },
+            }]);
+          };
+          editorRef.current.onDidChangeCursorPosition(refreshStatementHighlight);
+          editorRef.current.onDidChangeModelContent(refreshStatementHighlight);
+          refreshStatementHighlight();
           monaco.editor.setModelMarkers(editor.getModel(), 'dm-sql-parser', diagnostics.map(error => ({
             startLineNumber: error.line,
             startColumn: error.column + 1,
