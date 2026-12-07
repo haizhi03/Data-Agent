@@ -43,7 +43,9 @@ public class AgentManager {
             AgentModeEnum mode = AgentModeEnum.fromRequest(agentMode);
             PromptEnum promptLanguage = resolveMainPrompt(language, mode);
             StreamingChatModel model = modelRuntime.enabled()
-                    ? modelRuntime.streaming(ModelPurpose.MAIN_CHAT) : modelsByName.get(modelName);
+                    ? modelRuntime.streaming(mode == AgentModeEnum.EXPLAIN
+                            ? ModelPurpose.EXPLAIN : ModelPurpose.MAIN_CHAT)
+                    : modelsByName.get(modelName);
             if (model == null) {
                 throw new IllegalArgumentException(
                         "No StreamingChatModel configured for model=" + modelName);
@@ -66,8 +68,7 @@ public class AgentManager {
     private ReActAgent buildMainAgent(StreamingChatModel model,
                                       AgentModeEnum mode,
                                       String systemPrompt) {
-        List<Object> tools = agentToolConfig.resolveMainTools(agentTools, mode);
-        AgentToolConfig.ToolBundle toolBundle = agentToolConfig.buildToolBundle(tools);
+        AgentToolConfig.ToolBundle toolBundle = agentToolConfig.buildMainToolBundle(agentTools, mode);
         StreamingChatModel effectiveModel = new TerminalToolAwareStreamingChatModel(
                 model, terminalToolResultPolicy, erQueryFocusModelInjector);
 
@@ -87,9 +88,10 @@ public class AgentManager {
     }
 
     private PromptEnum resolveMainPrompt(String language, AgentModeEnum mode) {
-        if (mode != AgentModeEnum.PLAN) {
-            return PromptEnum.ZH;
-        }
-        return PromptEnum.ZH_PLAN;
+        return switch (mode) {
+            case PLAN -> PromptEnum.ZH_PLAN;
+            case EXPLAIN -> PromptEnum.ZH_EXPLAIN;
+            default -> PromptEnum.ZH;
+        };
     }
 }

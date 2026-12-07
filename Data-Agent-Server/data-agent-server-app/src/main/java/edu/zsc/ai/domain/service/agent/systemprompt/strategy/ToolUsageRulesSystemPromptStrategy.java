@@ -24,7 +24,7 @@ public class ToolUsageRulesSystemPromptStrategy extends AbstractSystemPromptHand
             appendNoSkillRules(builder);
         }
         builder.append("\n");
-        appendToolContractRules(builder, context.getAgentMode() == AgentModeEnum.PLAN);
+        appendToolContractRules(builder, context.getAgentMode());
         return builder.toString();
     }
 
@@ -39,11 +39,14 @@ public class ToolUsageRulesSystemPromptStrategy extends AbstractSystemPromptHand
         builder.append("- 内部工具名通常不要写进最终用户答复，除非用户明确询问或这些信息有助于解释边界。\n");
     }
 
-    private void appendToolContractRules(StringBuilder builder, boolean planMode) {
+    private void appendToolContractRules(StringBuilder builder, AgentModeEnum mode) {
         builder.append("- 工具的用途、参数、前置条件、结果语义和后续边界以工具自身描述、参数结构、运行时权限和工具返回消息为准。\n");
         builder.append("- 调用工具前确认当前范围和证据足以满足该工具前置条件；工具失败、空结果、需要确认或部分成功时，按工具返回状态继续，不要伪造结果。\n");
-        if (planMode) {
+        if (mode == AgentModeEnum.PLAN) {
             builder.append("- 计划模式下不要执行 SQL 或写操作；只把 SQL、风险、依赖和确认点组织成计划。\n");
+        } else if (mode == AgentModeEnum.EXPLAIN) {
+            builder.append("- 解释模式是只读的：不要执行 INSERT/UPDATE/DELETE/DDL 等写操作；只允许读取元数据、执行 EXPLAIN 或只读查询。\n");
+            builder.append("- 查询表行数或表元数据时优先使用 information_schema（如 information_schema.tables）；不要使用 SHOW TABLE STATUS、SHOW TABLES 等方言专有语句，除非已确认当前方言支持。\n");
         }
     }
 }

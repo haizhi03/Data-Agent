@@ -69,8 +69,14 @@ public class ChatSessionFactory {
                     : modelRuntime.prepare(request.getModelConfigId(),request.getModel(),request.getThinkingMode()) : null;
             if (modelRun == null && request.getThinkingMode() != null) throw ModelIntegrationException.capability();
             if (modelRun == null && request.getModelConfigId() != null && !request.getModelConfigId().isBlank()) throw ModelIntegrationException.unavailable();
-            String modelName = modelRun == null ? resolveModel(request.getModel()) : modelRun.model(ModelPurpose.MAIN_CHAT).modelConfigId();
             AgentModeEnum agentMode = AgentModeEnum.fromRequest(request.getAgentType());
+            // Explain mode may bind a dedicated model; use it for the memory id and prompt context
+            // so the session consistently refers to the model that actually answers.
+            ModelPurpose mainPurpose = agentMode == AgentModeEnum.EXPLAIN
+                    ? ModelPurpose.EXPLAIN : ModelPurpose.MAIN_CHAT;
+            String modelName = modelRun == null
+                    ? resolveModel(request.getModel())
+                    : modelRun.model(mainPurpose).modelConfigId();
             AgentRequestContext.set(AgentRequestContextInfo.builder()
                     .agentMode(agentMode.getCode())
                     .agentType(AgentTypeEnum.MAIN.getCode())

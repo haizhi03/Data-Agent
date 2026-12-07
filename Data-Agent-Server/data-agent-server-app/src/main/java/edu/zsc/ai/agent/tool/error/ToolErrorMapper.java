@@ -7,6 +7,9 @@ import edu.zsc.ai.agent.tool.message.ToolMessageSupport;
 import edu.zsc.ai.agent.tool.model.AgentToolResult;
 import edu.zsc.ai.agent.tool.sql.model.ExecuteNonSelectToolResult;
 import edu.zsc.ai.agent.tool.sql.model.AgentSqlResult;
+import edu.zsc.ai.agent.tool.sql.model.AgentExplainPlanResult;
+import edu.zsc.ai.agent.tool.sql.model.ExplainPlanComparison;
+import edu.zsc.ai.agent.tool.sql.model.IndexAdvisorResult;
 import edu.zsc.ai.common.enums.ai.ToolNameEnum;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
@@ -17,11 +20,27 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Array;
 import java.lang.reflect.Method;
 import java.util.Collection;
+import java.util.Map;
 import java.util.Optional;
+import java.util.function.Function;
 
 @Component
 @Slf4j
 public class ToolErrorMapper {
+
+    /**
+     * 工具返回类型 → 失败载荷。新增工具返回类型时只在这里加一行，
+     * 否则失败会被包装成 "No tool error mapping registered" 而丢掉真实原因。
+     */
+    private static final Map<Class<?>, Function<String, Object>> FAILURE_FACTORIES = Map.of(
+            AgentToolResult.class, AgentToolResult::fail,
+            AgentSqlResult.class, AgentSqlResult::fail,
+            ExecuteNonSelectToolResult.class,
+            message -> ExecuteNonSelectToolResult.executed(false, AgentSqlResult.fail(message), message),
+            AgentExplainPlanResult.class, AgentExplainPlanResult::fail,
+            IndexAdvisorResult.class, IndexAdvisorResult::fail,
+            ExplainPlanComparison.class, ExplainPlanComparison::fail
+    );
 
     public Object mapFailure(Method method, Object[] args, Throwable throwable) {
         Throwable cause = unwrap(throwable);
@@ -35,20 +54,16 @@ public class ToolErrorMapper {
     }
 
     private Object buildFailurePayload(Class<?> returnType, String messageForModel, String toolName) {
-        if (AgentToolResult.class.isAssignableFrom(returnType)) {
-            return AgentToolResult.fail(messageForModel);
-        }
-        if (AgentSqlResult.class.isAssignableFrom(returnType)) {
-            return AgentSqlResult.fail(messageForModel);
-        }
-        if (ExecuteNonSelectToolResult.class.isAssignableFrom(returnType)) {
-            return ExecuteNonSelectToolResult.executed(false, AgentSqlResult.fail(messageForModel), messageForModel);
-        }
         if (String.class.equals(returnType)) {
             return messageForModel;
         }
-        throw new IllegalStateException("No tool error mapping registered for return type "
-                + returnType.getName() + " (tool=" + toolName + ")");
+        return FAILURE_FACTORIES.entrySet().stream()
+                .filter(entry -> entry.getKey().isAssignableFrom(returnType))
+                .findFirst()
+                .map(entry -> entry.getValue().apply(messageForModel))
+                .orElseThrow(() -> new IllegalStateException(
+                        "No tool error mapping registered for return type "
+                                + returnType.getName() + " (tool=" + toolName + ")"));
     }
 
     private String resolveToolName(Method method, Throwable cause) {
