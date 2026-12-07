@@ -1,5 +1,5 @@
 /** List of available agent types */
-export const AGENT_TYPES = ['Agent', 'Plan'] as const;
+export const AGENT_TYPES = ['Agent', 'Plan', 'Explain'] as const;
 
 /** Agent type definition derived from AGENT_TYPES */
 export type AgentType = (typeof AGENT_TYPES)[number];
@@ -28,6 +28,15 @@ export const AGENT_COLORS: Record<
   },
   Plan: {
     icon: 'text-[var(--text-secondary)]',
+    bg: 'bg-[var(--bg-panel)]',
+    border: 'border-[color:var(--border-color)]',
+    focusBorder: 'focus-within:border-[color:var(--accent-blue)]',
+    sendBtn: 'text-white bg-[color:var(--accent-blue)] hover:bg-[color:var(--accent-hover)]',
+    popupHighlight: 'bg-[color:var(--accent-blue)] text-white',
+    mentionText: 'text-[var(--accent-blue-subtle)]',
+  },
+  Explain: {
+    icon: 'text-[var(--accent-blue-subtle)]',
     bg: 'bg-[var(--bg-panel)]',
     border: 'border-[color:var(--border-color)]',
     focusBorder: 'focus-within:border-[color:var(--accent-blue)]',

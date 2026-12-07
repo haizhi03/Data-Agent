@@ -10,6 +10,7 @@ public enum PromptEnum {
 
     ZH("zh", "prompt/main-agent_zh.md"),
     ZH_PLAN("zh-plan", "prompt/main-agent-plan_zh.md"),
+    ZH_EXPLAIN("zh-explain", "prompt/main-agent-explain_zh.md"),
     COMPRESSION("compression", "prompt/compression.md"),
     MEMORY_WRITER("memory-writer", "prompt/memory-writer.md"),
     EXPLORER("explorer", "prompt/explorer.md"),

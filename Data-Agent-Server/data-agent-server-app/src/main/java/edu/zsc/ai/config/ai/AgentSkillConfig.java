@@ -26,6 +26,9 @@ public class AgentSkillConfig {
         if (agentType == AgentTypeEnum.MAIN && mode == AgentModeEnum.PLAN) {
             return List.of();
         }
+        if (agentType == AgentTypeEnum.MAIN && mode == AgentModeEnum.EXPLAIN) {
+            return List.of(SkillEnum.SQL_EXPLAIN);
+        }
         return defaultSkillsByAgent.getOrDefault(agentType, List.of());
     }
 

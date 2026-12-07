@@ -43,6 +43,8 @@ export function splitSqlSpans(sql: string, mysql = false): SqlStatementSpan[] {
   let backtick = false;
   let lineComment = false;
   let blockComment = false;
+  // A segment containing only whitespace/comments is not a statement (e.g. a trailing "-- note").
+  let segmentHasSql = false;
 
   for (let i = 0; i < sql.length; i++) {
     const c = sql[i];
@@ -89,23 +91,29 @@ export function splitSqlSpans(sql: string, mysql = false): SqlStatementSpan[] {
       continue;
     }
     if (c === "'") {
+      segmentHasSql = true;
       singleQuote = true;
       continue;
     }
     if (c === '"') {
+      segmentHasSql = true;
       doubleQuote = true;
       continue;
     }
     if (c === '`') {
+      segmentHasSql = true;
       backtick = true;
       continue;
     }
     if (c === ';') {
-      segments.push({ start: segmentStart, end: i });
+      if (segmentHasSql) segments.push({ start: segmentStart, end: i });
       segmentStart = i + 1;
+      segmentHasSql = false;
+      continue;
     }
+    if (!/\s/.test(c)) segmentHasSql = true;
   }
-  segments.push({ start: segmentStart, end: sql.length });
+  if (segmentHasSql) segments.push({ start: segmentStart, end: sql.length });
 
   const spans: SqlStatementSpan[] = [];
   for (const { start: segmentStart, end: segmentEnd } of segments) {

@@ -289,6 +289,9 @@ public class ActiveConnectionRegistry {
     }
 
     private static void doClose(ActiveConnection active) {
+        // Every close path (explicit close, stale discard, pool replacement) can change the
+        // server-side schema/statistics state; invalidate schema-dependent caches (execution plans).
+        SchemaVersionRegistry.bump(active.dbConnectionId());
         try {
             if (active.dataSource() instanceof AutoCloseable autoCloseable) {
                 autoCloseable.close();

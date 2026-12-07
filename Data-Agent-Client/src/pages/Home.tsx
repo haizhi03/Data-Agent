@@ -12,20 +12,35 @@ import { PlanConsole } from "../components/plan/PlanConsole";
 import { SubAgentConsole } from "../components/subagent/SubAgentConsole";
 import { useWorkspaceStore } from "../store/workspaceStore";
 import { useSqlRunStore } from "../store/sqlRunStore";
+import { useUiStore } from "../store/uiStore";
 import type { TableTabMetadata, PlanTabMetadata, SubAgentConsoleTabMetadata, ErDiagramTabMetadata } from "../types/tab";
 import type { SqlBatchMode, SqlSyntaxError } from "../types/sql";
 import { connectionService } from "../services/connection.service";
 import { sqlAnalysisService } from "../services/sqlAnalysis.service";
 import { getSqlDialectByDbType } from "../constants/sqlDialect";
 import { formatSql } from "../utils/sql";
-import { containsNonAtomicStatement, statementSqlAtOffset } from "../utils/sqlRunner";
+import { containsNonAtomicStatement, splitSqlSpans, statementSqlAtOffset } from "../utils/sqlRunner";
 import { extractSqlVariables, substituteSqlVariablesAtOffset, type SqlVariable } from "../utils/sqlVariables";
 import { SqlParameterDialog } from "../components/editor/SqlParameterDialog";
+import { SqlAiActions, type SqlAiAction } from "../components/editor/SqlAiActions";
+import { SqlApplyConfirmDialog } from "../components/editor/SqlApplyConfirmDialog";
 import { useToast } from '../hooks/useToast';
 import { Button } from '../components/ui/Button';
 import { I18N_KEYS } from "../constants/i18nKeys";
 
 const NO_VARIABLES: SqlVariable[] = [];
+
+/**
+ * First line of each fixed AI action. The detailed workflow lives in the backend
+ * explain prompt/skill; this only states the user's intent so it stays localizable.
+ */
+const SQL_ACTION_PROMPT_KEYS: Record<SqlAiAction, string> = {
+    explain: I18N_KEYS.AI.SQL_ACTION_PROMPT_EXPLAIN,
+    plan: I18N_KEYS.AI.SQL_ACTION_PROMPT_PLAN,
+    issues: I18N_KEYS.AI.SQL_ACTION_PROMPT_ISSUES,
+    rewrite: I18N_KEYS.AI.SQL_ACTION_PROMPT_REWRITE,
+    indexes: I18N_KEYS.AI.SQL_ACTION_PROMPT_INDEXES,
+};
 
 export default function Home() {
     const { t } = useTranslation();
@@ -62,6 +77,11 @@ export default function Home() {
     const sqlContext = !isSpecialTab
         ? activeTab?.metadata as import('../types/tab').ConsoleTabMetadata | undefined
         : undefined;
+    /** dbType of the connection that belongs to the active SQL tab (empty until it loads). */
+    const activeDbType = connectionType && connectionType.id === sqlContext?.connectionId
+        ? connectionType.dbType
+        : '';
+    const isMysqlConnection = activeDbType.toLowerCase().includes('mysql');
 
     const scriptMode: SqlBatchMode = sqlContext?.sqlBatchMode ?? 'ATOMIC';
 
@@ -109,6 +129,126 @@ export default function Home() {
         if (formatted !== original) updateTabContent(activeTab.id, formatted);
     }, [activeTab, connectionType, sqlContext?.connectionId, updateTabContent]);
 
+    const requestAiCompose = useUiStore(state => state.requestAiCompose);
+    const requestAiFocus = useUiStore(state => state.requestAiFocus);
+    const setSqlEditorReady = useUiStore(state => state.setSqlEditorReady);
+    const sqlApplyRequest = useUiStore(state => state.sqlApplyRequest);
+    const clearSqlApplyRequest = useUiStore(state => state.clearSqlApplyRequest);
+    const lastSqlApplyIdRef = useRef(0);
+    const [sqlApplyPreview, setSqlApplyPreview] = useState<{ sql: string; before: string } | null>(null);
+
+    const isSqlEditorActive = activeTab?.type === 'file' && !!sqlContext?.connectionId;
+    useEffect(() => {
+        setSqlEditorReady(isSqlEditorActive);
+        return () => setSqlEditorReady(false);
+    }, [isSqlEditorActive, setSqlEditorReady]);
+
+    const applySqlToEditor = useCallback((sql: string): boolean =>
+        editorRef.current?.replaceSelection(sql)
+        || editorRef.current?.replaceStatementAtCursor(sql)
+        || false, []);
+
+    useEffect(() => {
+        if (!sqlApplyRequest || sqlApplyRequest.id === lastSqlApplyIdRef.current) return;
+        lastSqlApplyIdRef.current = sqlApplyRequest.id;
+        // Consume the request so remounting the editor cannot replay a stale rewrite.
+        clearSqlApplyRequest();
+        const target = editorRef.current?.getReplaceTarget() ?? null;
+        if (!target) {
+            toast.warning(t(I18N_KEYS.AI.APPLY_NO_SELECTION));
+            return;
+        }
+        // Identical content needs no confirmation round-trip.
+        if (target.text.trim() === sqlApplyRequest.sql.trim()) {
+            applySqlToEditor(sqlApplyRequest.sql);
+            return;
+        }
+        setSqlApplyPreview({ sql: sqlApplyRequest.sql, before: target.text });
+    }, [sqlApplyRequest, clearSqlApplyRequest, applySqlToEditor, t, toast]);
+
+    /** Error of the last run, only when it belongs to the statement being explained. */
+    const executedErrorFor = useCallback((sql: string): string => {
+        if (!executeResult || executeResult.success) return '';
+        const failedSql = (executeResult.originalSql || executeResult.executedSql || '').trim();
+        const normalize = (value: string) => value.replace(/\s+/g, ' ').trim();
+        if (!failedSql || normalize(failedSql) !== normalize(sql)) return '';
+        return executeResult.errorMessage?.trim() || '';
+    }, [executeResult]);
+
+    const buildSqlActionPrompt = useCallback((action: SqlAiAction, sql: string): string | null => {
+        const connectionId = sqlContext?.connectionId;
+        if (!connectionId) {
+            toast.warning(t(I18N_KEYS.AI.EXPLAIN_NO_CONNECTION));
+            return null;
+        }
+        const rawSql = sql.trim();
+        if (!rawSql) return null;
+        if (rawSql.length > 8000) {
+            toast.warning(t(I18N_KEYS.AI.EXPLAIN_SELECTION_REQUIRED));
+            return null;
+        }
+        // Analysis tools take exactly one statement; never send a stitched selection.
+        const statementCount = splitSqlSpans(rawSql, isMysqlConnection)
+            .filter((span) => span.end > span.start).length;
+        if (statementCount === 0) {
+            toast.warning(t(I18N_KEYS.AI.SQL_ACTION_EMPTY));
+            return null;
+        }
+        if (statementCount > 1) {
+            toast.warning(t(I18N_KEYS.AI.SQL_ACTION_MULTI_STATEMENT, { count: statementCount }));
+            return null;
+        }
+        const dbType = activeDbType.toUpperCase();
+        const lines = [t(SQL_ACTION_PROMPT_KEYS[action])];
+        if (dbType) lines.push(t(I18N_KEYS.AI.SQL_ACTION_DIALECT, { value: dbType }));
+        lines.push(t(I18N_KEYS.AI.SQL_ACTION_CONNECTION, { value: connectionId }));
+        if (sqlContext?.databaseName) {
+            lines.push(t(I18N_KEYS.AI.SQL_ACTION_DATABASE, { value: sqlContext.databaseName }));
+        }
+        if (sqlContext?.schemaName) {
+            lines.push(t(I18N_KEYS.AI.SQL_ACTION_SCHEMA, { value: sqlContext.schemaName }));
+        }
+        lines.push('```sql', rawSql, '```');
+        const errorText = executedErrorFor(rawSql);
+        if (errorText) {
+            lines.push(`${t(I18N_KEYS.AI.ERROR_CONTEXT_LABEL)}:`, errorText);
+        }
+        // Trailing blank line keeps text the user appends outside the sql fence.
+        return `${lines.join('\n')}\n\n`;
+    }, [activeDbType, isMysqlConnection, executedErrorFor, sqlContext?.connectionId,
+        sqlContext?.databaseName, sqlContext?.schemaName, t, toast]);
+
+    const handleExplainSql = useCallback(({ sql }: { sql: string; hasSelection: boolean }) => {
+        const prompt = buildSqlActionPrompt('explain', sql);
+        if (prompt) requestAiCompose(prompt, 'Explain');
+    }, [buildSqlActionPrompt, requestAiCompose]);
+
+    const handleSqlAiAction = useCallback((action: SqlAiAction) => {
+        if (!sqlContext?.connectionId) {
+            toast.warning(t(I18N_KEYS.AI.EXPLAIN_NO_CONNECTION));
+            return;
+        }
+        const target = editorRef.current?.getReplaceTarget() ?? null;
+        if (!target || !target.text.trim()) {
+            toast.warning(t(I18N_KEYS.AI.SQL_ACTION_EMPTY));
+            return;
+        }
+        const prompt = buildSqlActionPrompt(action, target.text);
+        if (prompt) requestAiCompose(prompt, 'Explain');
+    }, [buildSqlActionPrompt, requestAiCompose, sqlContext?.connectionId, t, toast]);
+
+    /** Escape hatch of the AI menu: no fixed prompt, just focus the composer. */
+    const handleSqlAiFreeform = useCallback(() => {
+        requestAiFocus();
+    }, [requestAiFocus]);
+
+    /** What the AI menu will apply to, shown at the top of the dropdown. */
+    const sqlAiContextLabel = sqlContext?.connectionId
+        ? [sqlContext.databaseName, sqlContext.schemaName, activeDbType.toUpperCase()]
+            .filter(Boolean)
+            .join(' · ')
+        : '';
+
     const executeSqlText = useCallback(async (sql: string, cursorOffset?: number) => {
         if (!sql || !sqlContext?.connectionId || isRunning || preparingRunRef.current) return;
         if (cursorOffset !== undefined) {
@@ -144,7 +284,7 @@ export default function Home() {
             connectionId: sqlContext.connectionId,
             databaseName: sqlContext.databaseName,
             schemaName: sqlContext.schemaName,
-            dbType: connectionType?.id === sqlContext.connectionId ? connectionType.dbType : undefined,
+            dbType: activeDbType || undefined,
             sql,
             mode: effectiveMode,
             timeoutMs: timeoutSeconds * 1000,
@@ -267,7 +407,7 @@ export default function Home() {
                                     <div className="workbench-header flex h-10 items-center gap-1 px-3 text-[10px] theme-text-secondary shrink-0">
                                         <Toolbar
                                             onRun={handleRunQuery}
-                                            onFormat={connectionType && connectionType.id === sqlContext?.connectionId ? handleFormatSql : undefined}
+                                            onFormat={activeDbType ? handleFormatSql : undefined}
                                             onStop={handleStop}
                                             isRunning={isRunning}
                                             scriptMode={scriptMode}
@@ -282,6 +422,12 @@ export default function Home() {
                                             onDatabaseChange={(db) =>
                                                 updateTabMetadata(activeTab.id, { databaseName: db })
                                             }
+                                        />
+                                        <SqlAiActions
+                                            disabled={!sqlContext?.connectionId}
+                                            contextLabel={sqlAiContextLabel}
+                                            onAction={handleSqlAiAction}
+                                            onFreeform={handleSqlAiFreeform}
                                         />
                                     </div>
                                 )}
@@ -299,6 +445,8 @@ export default function Home() {
                                                     schemaName: sqlContext?.schemaName,
                                                 }}
                                                 onChange={(val) => updateTabContent(activeTab.id, val || '')}
+                                                onExplainSql={handleExplainSql}
+                                                mysql={isMysqlConnection}
                                             />
                                         ) : activeTab?.type === 'table' && activeTab.metadata ? (
                                             <TableDataTab key={activeTab.id} tabId={activeTab.id} metadata={activeTab.metadata as TableTabMetadata} />
@@ -316,6 +464,19 @@ export default function Home() {
                     </div>
                 )}
             </div>
+
+            <SqlApplyConfirmDialog
+                open={sqlApplyPreview !== null}
+                before={sqlApplyPreview?.before ?? ''}
+                after={sqlApplyPreview?.sql ?? ''}
+                onOpenChange={(open) => { if (!open) setSqlApplyPreview(null); }}
+                onConfirm={() => {
+                    if (!sqlApplyPreview) return;
+                    const applied = applySqlToEditor(sqlApplyPreview.sql);
+                    setSqlApplyPreview(null);
+                    if (!applied) toast.warning(t(I18N_KEYS.AI.APPLY_NO_SELECTION));
+                }}
+            />
 
             <SqlParameterDialog
                 open={pendingParameters !== null}

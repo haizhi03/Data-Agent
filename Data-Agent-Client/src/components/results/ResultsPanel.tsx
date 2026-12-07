@@ -493,6 +493,7 @@ export function ResultsPanel({ isVisible, onClose, executeResult: singleResult, 
           sql: executeResult?.originalSql || executeResult?.executedSql || '-',
           error: buildErrorInfoText(),
         }),
+        'Explain',
       );
     } catch (err) {
       toast.error((err as Error).message);

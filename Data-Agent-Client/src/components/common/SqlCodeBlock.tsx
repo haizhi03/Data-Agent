@@ -1,6 +1,9 @@
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { oneDark, oneLight } from 'react-syntax-highlighter/dist/esm/styles/prism';
+import { useTranslation } from 'react-i18next';
 import { useTheme } from '../../hooks/useTheme';
+import { useUiStore } from '../../store/uiStore';
+import { I18N_KEYS } from '../../constants/i18nKeys';
 import { cn } from '../../lib/utils';
 
 export type SqlCodeBlockVariant = 'block' | 'compact' | 'inline';
@@ -29,6 +32,10 @@ export function SqlCodeBlock({
   className,
 }: SqlCodeBlockProps) {
   const { theme } = useTheme();
+  const { t } = useTranslation();
+  const sqlEditorReady = useUiStore((state) => state.sqlEditorReady);
+  const explainAgentActive = useUiStore((state) => state.explainAgentActive);
+  const requestSqlApply = useUiStore((state) => state.requestSqlApply);
   const syntaxTheme = theme === 'dark' ? oneDark : oneLight;
   const syntaxBg = theme === 'dark' ? '#282c34' : '#fafafa';
 
@@ -85,13 +92,24 @@ export function SqlCodeBlock({
   }
 
   // variant === 'block'
+  const canApplyToEditor = sqlEditorReady && explainAgentActive
+    && ['sql', 'mysql', 'dm', 'postgresql', 'plsql'].includes(language.toLowerCase());
   return (
     <div
       className={cn(
-        'my-2 rounded border theme-border overflow-hidden max-h-[200px] overflow-y-auto text-[11px]',
+        'my-2 rounded border theme-border overflow-hidden max-h-[200px] overflow-y-auto text-[11px] relative group',
         className,
       )}
     >
+      {canApplyToEditor && (
+        <button
+          type="button"
+          onClick={() => requestSqlApply(sql)}
+          className="absolute top-1.5 right-2 z-10 rounded border theme-border bg-[var(--bg-panel)] px-2 py-0.5 text-[10px] theme-text-secondary opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:theme-text-primary"
+        >
+          {t(I18N_KEYS.AI.APPLY_TO_EDITOR)}
+        </button>
+      )}
       <SyntaxHighlighter
         language={language || 'text'}
         style={syntaxTheme}

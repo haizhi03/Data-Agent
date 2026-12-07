@@ -24,6 +24,9 @@ public enum ToolNameEnum {
     // ── SQL execution ──
     EXECUTE_SELECT_SQL("executeSelectSql"),
     EXECUTE_NON_SELECT_SQL("executeNonSelectSql"),
+    EXPLAIN_PLAN("explainPlan"),
+    SUGGEST_INDEXES("suggestIndexes"),
+    COMPARE_EXPLAIN_PLANS("compareExplainPlans"),
 
     // ── User interaction ──
     ASK_USER_QUESTION("askUserQuestion"),
