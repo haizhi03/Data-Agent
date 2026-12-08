@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ErTable } from '../../services/table.service';
+import { resolveVisibleColumns } from './erDiagramColumns';
+import { cardHeight } from './erDiagramLayout';
 import {
   buildErDiagramSvg,
   cardinalityMark,
@@ -32,6 +34,17 @@ function table(name: string): ErTable {
   };
 }
 
+function node(model: ErTable, compact = false) {
+  return {
+    position: { x: 0, y: 0 },
+    data: {
+      table: model,
+      expanded: false,
+      columnDisplay: resolveVisibleColumns(model, compact ? 'compact' : 'all', new Set(), new Set()),
+    },
+  };
+}
+
 const labels = {
   linked: new Set<string>(),
   highlighted: new Set<string>(),
@@ -40,14 +53,12 @@ const labels = {
   junction: '关联表',
   expand: (hidden: number) => `展开其余 ${hidden} 个字段`,
   collapse: '收起字段',
+  hidden: (count: number) => `+ ${count} 个隐藏字段`,
 };
 
 describe('vector ER svg', () => {
   it('draws tables and cardinality marks as shapes, without embedding html', () => {
-    const tables = vectorTablesFromNodes([{
-      position: { x: 0, y: 0 },
-      data: { table: table('orders'), expanded: false },
-    }], labels);
+    const tables = vectorTablesFromNodes([node(table('orders'))], labels);
     const edges = vectorEdgesFromPaths(
       [{ id: 'orders->users', d: 'M 0 20 L 80 20' }],
       [{ id: 'orders->users', data: { cross: false, manyToMany: false, fromMark: 'many', toMark: 'one', lane: 0, dimmed: false } }],
@@ -63,10 +74,7 @@ describe('vector ER svg', () => {
   });
 
   it('keeps routes outside the cards inside the view box', () => {
-    const tables = vectorTablesFromNodes([{
-      position: { x: 0, y: 0 },
-      data: { table: table('orders'), expanded: false },
-    }], labels);
+    const tables = vectorTablesFromNodes([node(table('orders'))], labels);
     const svg = buildErDiagramSvg({
       tables,
       edges: [{
@@ -84,12 +92,20 @@ describe('vector ER svg', () => {
   });
 
   it('escapes table names and shortens text that would overflow the card', () => {
-    const tables = vectorTablesFromNodes([{
-      position: { x: 0, y: 0 },
-      data: { table: table('a<b>&c'), expanded: false },
-    }], labels);
+    const tables = vectorTablesFromNodes([node(table('a<b>&c'))], labels);
     expect(buildErDiagramSvg({ tables, edges: [], theme })).toContain('>a&lt;b&gt;&amp;c</text>');
     expect(fitText('orders_table_with_a_very_long_name_that_cannot_fit', 12, 80).endsWith('…')).toBe(true);
+  });
+
+  it('exports the same visible rows and count as a compact card', () => {
+    const orders = table('orders');
+    orders.columns.push({ name: 'notes', typeName: 'text', comment: '', primaryKey: false });
+    const tables = vectorTablesFromNodes([node(orders, true)], labels);
+    expect(tables[0].height).toBe(cardHeight(1, false, 1));
+    const svg = buildErDiagramSvg({ tables, edges: [], theme });
+    expect(svg).toContain('>id</text>');
+    expect(svg).toContain('>+ 1 个隐藏字段</text>');
+    expect(svg).not.toContain('>notes</text>');
   });
 
   it('parses the routed path and places a one-bar perpendicular to the line', () => {

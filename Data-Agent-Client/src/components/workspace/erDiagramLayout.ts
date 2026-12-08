@@ -1,6 +1,7 @@
 import ELK from 'elkjs/lib/elk.bundled.js';
 import type { ElkNode } from 'elkjs/lib/elk-api';
 import type { ErRelation, ErTable } from '../../services/table.service';
+import type { ErColumnDisplay } from './erDiagramColumns';
 import { columnKey, relationFromId, relationToId, tableId } from './erDiagramRelations';
 
 export const CARD_WIDTH = 260;
@@ -12,10 +13,15 @@ const CARD_BORDER = 2;
 
 const elk = new ELK();
 
-export function cardHeight(columnCount: number, expanded = false) {
+export function cardHeight(columnCount: number, expanded = false, hiddenCount = 0) {
   const overflow = columnCount > MAX_VISIBLE_ROWS;
-  const rows = expanded || !overflow ? Math.max(columnCount, 1) : MAX_VISIBLE_ROWS;
-  return HEADER_HEIGHT + rows * ROW_HEIGHT + (overflow ? EXPAND_BAR_HEIGHT : 0) + CARD_BORDER;
+  const rows = expanded || !overflow ? columnCount : MAX_VISIBLE_ROWS;
+  return HEADER_HEIGHT + Math.max(rows + Number(hiddenCount > 0), 1) * ROW_HEIGHT
+    + (overflow ? EXPAND_BAR_HEIGHT : 0) + CARD_BORDER;
+}
+
+export function columnDisplayHeight(display: ErColumnDisplay, expanded: boolean) {
+  return cardHeight(display.columns.length, expanded, display.hiddenCount);
 }
 
 export interface DiagramCard {
@@ -24,6 +30,28 @@ export interface DiagramCard {
   y: number;
   width: number;
   height: number;
+}
+
+/** Makes room for a growing card without moving cards that still fit. */
+export function shiftOverlappingCardsForResize(cards: DiagramCard[], resizedId: string, previousHeight: number) {
+  const resized = cards.find((card) => card.id === resizedId);
+  if (!resized || resized.height <= previousHeight) return cards;
+  const blockers = [{ card: resized, previousBottom: resized.y + previousHeight }];
+  const shifted = new Map<string, DiagramCard>();
+  const below = cards.filter((card) => card.id !== resized.id).sort((a, b) => a.y - b.y);
+  for (const card of below) {
+    let y = card.y;
+    for (const { card: blocker, previousBottom } of blockers) {
+      if (card.y + 1 < previousBottom || card.x >= blocker.x + blocker.width
+        || card.x + card.width <= blocker.x) continue;
+      y = Math.max(y, blocker.y + blocker.height);
+    }
+    if (y === card.y) continue;
+    const moved = { ...card, y };
+    shifted.set(card.id, moved);
+    blockers.push({ card: moved, previousBottom: card.y + card.height });
+  }
+  return shifted.size ? cards.map((card) => shifted.get(card.id) ?? card) : cards;
 }
 
 /**
@@ -280,28 +308,25 @@ export function mergeStoredPositions(points: LayoutPoint[], stored: StoredLayout
   });
 }
 
-function gridLayout(tables: ErTable[], expandedIds: ReadonlySet<string>): LayoutPoint[] {
-  const columns = Math.max(1, Math.ceil(Math.sqrt(Math.max(tables.length, 1))));
-  const heights = tables.map((table) => cardHeight(table.columns.length, expandedIds.has(toNodeId(tableId(table)))));
-  const rowCount = Math.ceil(tables.length / columns);
+function gridLayout(points: Omit<LayoutPoint, 'x' | 'y'>[]): LayoutPoint[] {
+  const columns = Math.max(1, Math.ceil(Math.sqrt(points.length)));
+  const rowCount = Math.ceil(points.length / columns);
   const rowHeights: number[] = [];
   for (let row = 0; row < rowCount; row += 1) {
     let height = 0;
     for (let column = 0; column < columns; column += 1) {
-      height = Math.max(height, heights[row * columns + column] ?? 0);
+      height = Math.max(height, points[row * columns + column]?.height ?? 0);
     }
     rowHeights.push(height);
   }
-  return tables.map((table, index) => {
+  return points.map((point, index) => {
     const column = index % columns;
     const row = Math.floor(index / columns);
     const y = 24 + rowHeights.slice(0, row).reduce((sum, height) => sum + height + 56, 0);
     return {
-      id: toNodeId(tableId(table)),
+      ...point,
       x: 24 + column * (CARD_WIDTH + 72),
       y,
-      width: CARD_WIDTH,
-      height: heights[index],
     };
   });
 }
@@ -310,13 +335,20 @@ export async function layoutDiagram(
   tables: ErTable[],
   relations: ErRelation[],
   expandedIds: ReadonlySet<string> = new Set(),
+  displays?: ReadonlyMap<string, ErColumnDisplay>,
 ): Promise<LayoutPoint[]> {
   if (tables.length === 0) return [];
-  const points = tables.map((table) => ({
-    id: toNodeId(tableId(table)),
-    width: CARD_WIDTH,
-    height: cardHeight(table.columns.length, expandedIds.has(toNodeId(tableId(table)))),
-  }));
+  const points = tables.map((table) => {
+    const key = tableId(table);
+    const id = toNodeId(key);
+    const expanded = expandedIds.has(id);
+    const display = displays?.get(key);
+    return {
+      id,
+      width: CARD_WIDTH,
+      height: display ? columnDisplayHeight(display, expanded) : cardHeight(table.columns.length, expanded),
+    };
+  });
   const known = new Set(points.map((point) => point.id));
   const edges = relations.flatMap((relation, index) => {
     const source = toNodeId(relationFromId(relation));
@@ -353,6 +385,6 @@ export async function layoutDiagram(
       };
     }));
   } catch {
-    return normalizeLayout(gridLayout(tables, expandedIds));
+    return normalizeLayout(gridLayout(points));
   }
 }
