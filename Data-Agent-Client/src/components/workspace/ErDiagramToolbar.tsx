@@ -8,6 +8,8 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '../ui/DropdownMenu';
+import { ErDiagramColumnMenu } from './ErDiagramColumnMenu';
+import type { ErColumnMode } from './erDiagramColumns';
 import { ER_ROSE, ER_VIOLET } from './erDiagramEdges';
 import type { EndMark } from './erDiagramRelations';
 
@@ -49,6 +51,12 @@ export function ErDiagramToolbar({
   collapseJunctionTables,
   onCollapseJunctionTablesChange,
   showCanvas,
+  columnMode,
+  onColumnModeChange,
+  columnsBusy,
+  constraintsPending,
+  constraintsUnavailable,
+  onRetryConstraints,
   showAllLines,
   showAllLinesDisabled,
   onToggleShowAllLines,
@@ -56,6 +64,8 @@ export function ErDiagramToolbar({
   onExport,
   resetDisabled,
   onResetLayout,
+  explorationActions,
+  explorationStatus,
   status,
 }: {
   scopeLabel: string;
@@ -75,6 +85,12 @@ export function ErDiagramToolbar({
   collapseJunctionTables: boolean;
   onCollapseJunctionTablesChange: (value: boolean) => void;
   showCanvas: boolean;
+  columnMode: ErColumnMode;
+  onColumnModeChange: (value: ErColumnMode) => void;
+  columnsBusy: boolean;
+  constraintsPending: boolean;
+  constraintsUnavailable: number;
+  onRetryConstraints: () => void;
   showAllLines: boolean;
   showAllLinesDisabled: boolean;
   onToggleShowAllLines: () => void;
@@ -82,6 +98,8 @@ export function ErDiagramToolbar({
   onExport: (format: ErDiagramToolbarExport) => void;
   resetDisabled: boolean;
   onResetLayout: () => void;
+  explorationActions?: ReactNode;
+  explorationStatus?: ReactNode;
   status: ReactNode;
 }) {
   const { t } = useTranslation();
@@ -147,6 +165,7 @@ export function ErDiagramToolbar({
               {t(I18N_KEYS.EXPLORER.ER_DIAGRAM_SELECT_TABLES)}
             </button>
           )}
+          {explorationActions}
           {showCollapseJunctions && (
             <label className="inline-flex items-center gap-1">
               <input
@@ -158,6 +177,7 @@ export function ErDiagramToolbar({
               {t(I18N_KEYS.EXPLORER.ER_DIAGRAM_COLLAPSE_JUNCTIONS)}
             </label>
           )}
+          {showCanvas && <ErDiagramColumnMenu mode={columnMode} onModeChange={onColumnModeChange} disabled={columnsBusy} />}
           {showCanvas && (
             <button
               type="button"
@@ -225,6 +245,21 @@ export function ErDiagramToolbar({
             <LegendSample label={t(I18N_KEYS.EXPLORER.ER_DIAGRAM_LEGEND_CROSS)} dashed />
           </span>
         )}
+        {constraintsPending && (
+          <span role="status" className="mr-3 shrink-0">
+            {t(I18N_KEYS.EXPLORER.ER_DIAGRAM_COLUMNS_LOADING)}
+          </span>
+        )}
+        {!constraintsPending && constraintsUnavailable > 0 && (
+          <button
+            type="button"
+            className="mr-3 shrink-0 underline"
+            onClick={onRetryConstraints}
+          >
+            {t(I18N_KEYS.EXPLORER.ER_DIAGRAM_COLUMNS_RETRY, { count: constraintsUnavailable })}
+          </button>
+        )}
+        {explorationStatus}
         {status}
       </div>
     </div>

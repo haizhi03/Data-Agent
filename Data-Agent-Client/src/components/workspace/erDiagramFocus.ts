@@ -1,5 +1,5 @@
 import type { ErRelation, ErTable } from '../../services/table.service';
-import { relationFromId, relationMapping, relationToId, tableId } from './erDiagramRelations';
+import { junctionTableId, relationFromId, relationMapping, relationToId, sideColumns, tableId } from './erDiagramRelations';
 
 /** Above this, the selection still works, and the bar warns that the answer will spread out. */
 export const ER_FOCUS_SPREAD_AT = 8;
@@ -94,16 +94,14 @@ export function toFocusPayload(
 }
 
 export function relationFocusKey(relation: ErRelation) {
-  const fromColumns = relation.fromColumns?.length ? relation.fromColumns : [relation.fromColumn];
-  const toColumns = relation.toColumns?.length ? relation.toColumns : [relation.toColumn];
-  return [
+  return JSON.stringify([
     relation.name,
-    relation.fromTable,
-    fromColumns.join(','),
-    relation.toTable,
-    toColumns.join(','),
-    relation.viaTable ?? '',
-  ].join('|');
+    relationFromId(relation),
+    sideColumns(relation, 'from'),
+    relationToId(relation),
+    sideColumns(relation, 'to'),
+    junctionTableId(relation),
+  ]);
 }
 
 export function selectedTableId(table: ErTable) {

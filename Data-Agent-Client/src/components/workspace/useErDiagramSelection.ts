@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
-import { useReactFlow } from '@xyflow/react';
+import { useReactFlow, type OnSelectionChangeFunc } from '@xyflow/react';
 import type { ErRelation } from '../../services/table.service';
 import type { ErTableNodeType } from './ErDiagramNode';
 import {
@@ -17,29 +17,31 @@ export interface PinnedErLinks {
 export function useErDiagramSelection(
   nodes: ErTableNodeType[],
   setNodes: Dispatch<SetStateAction<ErTableNodeType[]>>,
+  exploration = false,
 ) {
   const { getNodes } = useReactFlow();
   const [selectedNodeIds, setSelectedNodeIds] = useState<string[]>([]);
   const [onlyTableIds, setOnlyTableIds] = useState<string[] | null>(null);
   const [pinnedLinks, setPinnedLinks] = useState<PinnedErLinks | null>(null);
-  const [showAllLines, setShowAllLines] = useState(false);
+  const [showAllLines, setShowAllLines] = useState(exploration);
   const selectedNodeIdsRef = useRef(selectedNodeIds);
   selectedNodeIdsRef.current = selectedNodeIds;
   const onlyTableKey = onlyTableIds?.join('\n') ?? '';
 
+  const onSelectionChange = useCallback<OnSelectionChangeFunc<ErTableNodeType>>(({ nodes: selected }) => {
+    setSelectedNodeIds(selected.map((node) => node.id));
+  }, []);
+
   const modifySelection = useCallback((nodeId: string) => {
-    const selected = new Set(getNodes().filter((node) => node.selected).map((node) => node.id));
-    if (selected.has(nodeId)) selected.delete(nodeId);
-    else selected.add(nodeId);
-    const ids = [...selected];
-    setSelectedNodeIds(ids);
-    setNodes((current) => current.map((node) => ({ ...node, selected: selected.has(node.id) })));
-  }, [getNodes, setNodes]);
+    setNodes((current) => current.map((node) => node.id === nodeId ? { ...node, selected: !node.selected } : node));
+  }, [setNodes]);
 
   const selectAllTables = useCallback(() => {
-    const ids = getNodes().map((node) => node.id);
-    setSelectedNodeIds(ids);
-    setNodes((current) => current.map((node) => ({ ...node, selected: true })));
+    const ids = new Set(getNodes().map((node) => node.id));
+    setNodes((current) => current.map((node) => {
+      const selected = ids.has(node.id);
+      return !!node.selected === selected ? node : { ...node, selected };
+    }));
   }, [getNodes, setNodes]);
 
   const hidePinnedRelation = useCallback((key: string) => {
@@ -63,9 +65,9 @@ export function useErDiagramSelection(
     if (ids.length === 0) return;
     const current = new Set(onlyTableIds ?? []);
     if (current.size === ids.length && ids.every((id) => current.has(id))) return;
-    setShowAllLines(false);
+    if (!exploration) setShowAllLines(false);
     setOnlyTableIds([...ids].sort());
-  }, [nodes, onlyTableIds, selectedNodeIds]);
+  }, [exploration, nodes, onlyTableIds, selectedNodeIds]);
 
   const showAllTables = useCallback(() => {
     setOnlyTableIds(null);
@@ -74,6 +76,7 @@ export function useErDiagramSelection(
   return {
     selectedNodeIds,
     setSelectedNodeIds,
+    onSelectionChange,
     selectedNodeIdsRef,
     onlyTableIds,
     setOnlyTableIds,

@@ -31,6 +31,7 @@ import { SchemaCompareDialog } from './SchemaCompareDialog';
 import { RunSqlScriptDialog } from './RunSqlScriptDialog';
 import { GroupNameDialog } from './GroupNameDialog';
 import { RuleGroupDialog } from './RuleGroupDialog';
+import { createErExplorationTab } from './erExplorationTab';
 import { useTableGroupStore, tableGroupScopeKey, type TableGroupRule } from '../../store/tableGroupStore';
 
 /** Stable fallback so the rule dialog is not reset on every parent re-render. */
@@ -138,6 +139,28 @@ export function DatabaseExplorer() {
     selectedDdlNode,
     connections,
   });
+
+  const handleOpenExplorerErDiagram = useCallback((node: ExplorerNode) => {
+    if (node.type === ExplorerNodeType.TABLE) {
+      const context = resolveConsoleContext(node);
+      if (!context) return;
+      openTab(createErExplorationTab(context, {
+        catalog: node.catalog,
+        schema: node.schema,
+        name: node.tableName || node.objectName || node.name,
+      }));
+      return;
+    }
+
+    // DB/schema nodes store their scope name in `name`; tables folders already have both fields.
+    if (node.type === ExplorerNodeType.DB) {
+      handleOpenErDiagram({ ...node, catalog: node.name });
+    } else if (node.type === ExplorerNodeType.SCHEMA) {
+      handleOpenErDiagram({ ...node, schema: node.name });
+    } else {
+      handleOpenErDiagram(node);
+    }
+  }, [handleOpenErDiagram, openTab, resolveConsoleContext]);
 
   // Delete actions
   const { handleDelete, confirmDelete } = useDeleteActions({
@@ -534,7 +557,7 @@ export function DatabaseExplorer() {
           onExportData={handleExportData}
           onExportTablesWizard={handleExportTablesWizard}
           onImportTablesWizard={handleImportTablesWizard}
-          onOpenErDiagram={handleOpenErDiagram}
+          onOpenErDiagram={handleOpenExplorerErDiagram}
           onSchemaCompare={handleSchemaCompare}
           onCreateGroup={handleCreateGroup}
           onCreateRuleGroup={handleCreateRuleGroup}
