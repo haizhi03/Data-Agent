@@ -1,6 +1,7 @@
 import { createContext, useContext, type MutableRefObject } from 'react';
 import type { ErTable } from '../../services/table.service';
 import type { ErColumnMode, ErTableColumnMode } from './erDiagramColumns';
+import type { ErExplorationNodeActions } from './ErDiagramExplorationActions';
 import type { DiagramRect } from './erDiagramRoute';
 import type { ColumnFocus } from './erDiagramRelations';
 
@@ -20,6 +21,7 @@ export interface ErDiagramInteraction {
   toggleExpanded: (nodeId: string) => void;
   columnOverrides: ReadonlyMap<string, ErColumnMode>;
   setTableColumnMode: (id: string, mode: ErTableColumnMode) => void;
+  exploration?: ErExplorationNodeActions;
   /** Ctrl or Command click toggles this table in the current selection. */
   modifySelection: (nodeId: string) => void;
   openData: (table: ErTable) => void;

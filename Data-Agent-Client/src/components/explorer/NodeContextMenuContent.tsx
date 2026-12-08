@@ -13,6 +13,7 @@ import type { ExplorerNode } from '../../types/explorer';
 import type { SqlStatementType } from '../../utils/sqlGenerator';
 import { I18N_KEYS } from '../../constants/i18nKeys';
 import { useTableGroupStore, isManualGroup, groupContainsTable, tableGroupScopeKey } from '../../store/tableGroupStore';
+import { useWorkspaceStore } from '../../store/workspaceStore';
 import { collectDeletableChildren } from '../../utils/treeOperations';
 
 interface NodeContextMenuContentProps {
@@ -95,6 +96,12 @@ export function NodeContextMenuContent({
   const isDb = node.type === ExplorerNodeType.DB;
 
   const isSchema = node.type === ExplorerNodeType.SCHEMA;
+
+  // The full ER diagram takes one table namespace. For engines with schemas,
+  // the schema node (not its parent database) identifies that namespace.
+  const isCatalogScope = useWorkspaceStore((state) => isDb && state.supportedDbTypes.some(
+    (type) => type.code === node.dbConnection?.dbType && type.supportDatabase && !type.supportSchema
+  ));
 
   const isDeletableFolder =
     node.type === ExplorerNodeType.FOLDER &&
@@ -180,7 +187,7 @@ export function NodeContextMenuContent({
           <ContextMenuSeparator />
         </>
       )}
-      {isTablesFolder && (
+      {(isTablesFolder || (isConnected && (isSchema || isCatalogScope))) && (
         <ContextMenuItem onSelect={() => onOpenErDiagram(node)}>
           <Waypoints className="w-3.5 h-3.5 mr-2" />
           {t(I18N_KEYS.EXPLORER.ER_DIAGRAM)}
@@ -250,10 +257,16 @@ export function NodeContextMenuContent({
       )}
 
       {isConnected && node.type === ExplorerNodeType.TABLE && (
-        <ContextMenuItem onSelect={() => onDesignTable(node)}>
-          <TableProperties className="w-3.5 h-3.5 mr-2" />
-          {t(I18N_KEYS.EXPLORER.DESIGN_TABLE)}
-        </ContextMenuItem>
+        <>
+          <ContextMenuItem onSelect={() => onDesignTable(node)}>
+            <TableProperties className="w-3.5 h-3.5 mr-2" />
+            {t(I18N_KEYS.EXPLORER.DESIGN_TABLE)}
+          </ContextMenuItem>
+          <ContextMenuItem onSelect={() => onOpenErDiagram(node)}>
+            <Waypoints className="w-3.5 h-3.5 mr-2" />
+            {t(I18N_KEYS.EXPLORER.ER_EXPLORE_RELATIONS)}
+          </ContextMenuItem>
+        </>
       )}
 
       {/* 3. View Data - for tables/views and their children */}

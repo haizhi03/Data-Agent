@@ -19,10 +19,13 @@ export interface ErColumn {
   primaryKey: boolean;
 }
 
-export interface ErTable {
+export interface ErTableRef {
   name: string;
   catalog?: string | null;
   schema?: string | null;
+}
+
+export interface ErTable extends ErTableRef {
   /** True when the table lives outside the opened schema. */
   external?: boolean;
   comment: string;
@@ -66,7 +69,27 @@ export interface ErDiagram {
   externalTruncated?: boolean;
 }
 
+export type ErNeighborDirection = 'both' | 'incoming' | 'outgoing';
+
+export interface ErNeighborRequest {
+  table: ErTableRef;
+  direction: ErNeighborDirection;
+  depth: 0 | 1 | 2;
+}
+
+export interface ErNeighbors extends ErDiagram {
+  metadataIncomplete: boolean;
+}
+
 export const tableService = {
+  async loadErNeighbors(connectionId: number, request: ErNeighborRequest, signal?: AbortSignal): Promise<ErNeighbors> {
+    const { table, direction, depth } = request;
+    const response = await http.post<ErNeighbors>(ApiPaths.TABLES_ER_NEIGHBORS, {
+      connectionId, table: { name: table.name, catalog: table.catalog, schema: table.schema }, direction, depth,
+    }, { signal, timeout: 60000 });
+    return response.data;
+  },
+
   getErDiagram: async (connectionId: string, catalog?: string, schema?: string): Promise<ErDiagram> => {
     const params: Record<string, string> = { connectionId };
     if (catalog) params.catalog = catalog;

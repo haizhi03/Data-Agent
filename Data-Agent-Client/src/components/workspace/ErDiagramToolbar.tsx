@@ -64,6 +64,8 @@ export function ErDiagramToolbar({
   onExport,
   resetDisabled,
   onResetLayout,
+  explorationActions,
+  explorationStatus,
   status,
 }: {
   scopeLabel: string;
@@ -96,6 +98,8 @@ export function ErDiagramToolbar({
   onExport: (format: ErDiagramToolbarExport) => void;
   resetDisabled: boolean;
   onResetLayout: () => void;
+  explorationActions?: ReactNode;
+  explorationStatus?: ReactNode;
   status: ReactNode;
 }) {
   const { t } = useTranslation();
@@ -161,6 +165,7 @@ export function ErDiagramToolbar({
               {t(I18N_KEYS.EXPLORER.ER_DIAGRAM_SELECT_TABLES)}
             </button>
           )}
+          {explorationActions}
           {showCollapseJunctions && (
             <label className="inline-flex items-center gap-1">
               <input
@@ -254,6 +259,7 @@ export function ErDiagramToolbar({
             {t(I18N_KEYS.EXPLORER.ER_DIAGRAM_COLUMNS_RETRY, { count: constraintsUnavailable })}
           </button>
         )}
+        {explorationStatus}
         {status}
       </div>
     </div>

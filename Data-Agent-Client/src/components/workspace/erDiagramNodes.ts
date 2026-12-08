@@ -34,7 +34,9 @@ export function toFlowNodes(
   });
 }
 
-export function applyColumnDisplays(nodes: ErTableNodeType[], displays: ReadonlyMap<string, ErColumnDisplay>) {
+export function applyColumnDisplays(
+  nodes: ErTableNodeType[], displays: ReadonlyMap<string, ErColumnDisplay>, preservePositions = false,
+) {
   const changes = new Map<string, { display: ErColumnDisplay; previousHeight: number }>();
   let cards = nodes.map((node) => {
     const { table, expanded, columnDisplay } = node.data;
@@ -54,10 +56,12 @@ export function applyColumnDisplays(nodes: ErTableNodeType[], displays: Readonly
   if (changes.size === 0) return nodes;
 
   // Keep the canvas in place; only growing cards with a new collision shift neighbours.
-  for (const card of [...cards].sort((a, b) => a.y - b.y)) {
-    const previousHeight = changes.get(card.id)?.previousHeight;
-    if (previousHeight !== undefined && card.height > previousHeight) {
-      cards = shiftOverlappingCardsForResize(cards, card.id, previousHeight);
+  if (!preservePositions) {
+    for (const card of [...cards].sort((a, b) => a.y - b.y)) {
+      const previousHeight = changes.get(card.id)?.previousHeight;
+      if (previousHeight !== undefined && card.height > previousHeight) {
+        cards = shiftOverlappingCardsForResize(cards, card.id, previousHeight);
+      }
     }
   }
   const byId = new Map(cards.map((card) => [card.id, card]));
