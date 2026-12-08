@@ -91,7 +91,7 @@ public class ConversationWorkingMemoryRenderer {
     }
 
     private void renderVerifiedFindings(StringBuilder builder, List<VerifiedFinding> items) {
-        builder.append("## 已验证结论\n");
+        builder.append("## 已验证结论（历史观察，当前有效性待复核）\n");
         if (items.isEmpty()) {
             builder.append("- 无\n\n");
             return;
@@ -101,6 +101,12 @@ public class ConversationWorkingMemoryRenderer {
             builder.append("  精确值：").append(item.getExactValue()).append('\n');
             builder.append("  作用域：").append(item.getScopeRef()).append('\n');
             builder.append("  验证来源：").append(item.getVerifiedFrom()).append('\n');
+            builder.append("  证据消息：").append(item.getSourceMessageId()).append("；工具结果：").append(item.getToolResultId()).append('\n');
+            builder.append("  连接：").append(item.getConnectionId()).append("；数据库：").append(item.getDatabase())
+                    .append("；Schema：").append(item.getSchema()).append('\n');
+            builder.append("  记录时间：").append(item.getObservedAt()).append('\n');
+            builder.append("  原始查询：").append(item.getSourceQuery()).append('\n');
+            builder.append("  历史观察结果；影响新决策时必须重新验证，可通过 readMemoryEvidence 回读原始结果。\n");
         }
         builder.append('\n');
     }

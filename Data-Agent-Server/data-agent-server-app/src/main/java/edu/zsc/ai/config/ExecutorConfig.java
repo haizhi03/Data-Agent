@@ -38,6 +38,18 @@ public class ExecutorConfig {
         return executor;
     }
 
+    @Bean(name = "memoryRecallExecutor")
+    public Executor memoryRecallExecutor() {
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setCorePoolSize(2);
+        executor.setMaxPoolSize(4);
+        executor.setQueueCapacity(0); // Slow upstream calls cannot build an unbounded backlog.
+        executor.setThreadNamePrefix("memory-recall-");
+        executor.setWaitForTasksToCompleteOnShutdown(false);
+        executor.initialize();
+        return executor;
+    }
+
     @Bean(name = MEMORY_AUTOWRITE_EXECUTOR_BEAN_NAME)
     public Executor memoryAutoWriteExecutor(MemoryProperties memoryProperties) {
         MemoryProperties.Autowrite.Executor cfg = memoryProperties.getAutowrite().getExecutor();

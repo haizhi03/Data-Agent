@@ -25,7 +25,7 @@ public class ModelConnectionTestService {
     private final ExecutorService workers = new ThreadPoolExecutor(2, 2, 0, TimeUnit.SECONDS, new SynchronousQueue<>(),
             r -> { var thread = new Thread(r, "model-connection-test"); thread.setDaemon(true); return thread; }, new ThreadPoolExecutor.AbortPolicy());
     private final Cache<String,Deque<Instant>> rates = Caffeine.newBuilder().maximumSize(4096).expireAfterAccess(Duration.ofMinutes(2)).build();
-    private static final Set<String> SAFE_CODES = Set.of("MODEL_AUTH_FAILED", "MODEL_RATE_LIMITED", "MODEL_UPSTREAM_TIMEOUT",
+    private static final Set<String> SAFE_CODES = Set.of("MODEL_AUTH_FAILED", "MODEL_ACCESS_DENIED", "MODEL_UPSTREAM_NOT_FOUND", "MODEL_RATE_LIMITED", "MODEL_UPSTREAM_TIMEOUT",
             "MODEL_UPSTREAM_UNAVAILABLE", "MODEL_PROTOCOL_ERROR", "MODEL_OUTPUT_TRUNCATED", "MODEL_REFUSED", "MODEL_CAPABILITY_UNSUPPORTED",
             "MODEL_CONFIG_CONFLICT", "MODEL_CONFIG_NOT_FOUND", "MODEL_MANAGEMENT_FORBIDDEN", "MODEL_MANAGEMENT_UNAVAILABLE");
 
@@ -58,7 +58,7 @@ public class ModelConnectionTestService {
                     run.ensureActive();
                     recheck(scope, input);
                     return result(true, "MODEL_TEST_OK", started);
-                } catch (RuntimeException e) { return result(false, code(e), started); }
+                } catch (RuntimeException e) { return failure(e,started); }
             });
             return future.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
         } catch (RejectedExecutionException e) { return result(false, "MODEL_TEST_BUSY", started); }
@@ -148,6 +148,14 @@ public class ModelConnectionTestService {
     }
     private static ConnectionTest result(boolean success, String code, long started) {
         return new ConnectionTest(success, code, TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started));
+    }
+    private static ConnectionTest failure(Throwable error,long started) {
+        String resultCode=code(error);
+        for(int depth=0;error!=null && depth<8;depth++,error=error.getCause()) {
+            if(error instanceof ModelIntegrationException upstream && upstream.getUpstreamStatus()!=null)
+                return new ConnectionTest(false,resultCode,TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started),upstream.getUpstreamStatus(),upstream.getUpstreamCode());
+        }
+        return result(false,resultCode,started);
     }
     @PreDestroy public void close() { workers.shutdownNow(); }
 }

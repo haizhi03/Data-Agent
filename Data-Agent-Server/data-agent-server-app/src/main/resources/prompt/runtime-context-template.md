@@ -2,7 +2,7 @@
 {{SYSTEM_CONTEXT}}
 </系统上下文>
 
-<当前会话记忆 purpose="当前任务工作记忆" apply_to="范围追踪,任务延续" strength="最高">
+<当前会话记忆 purpose="派生任务背景；当前用户纠正优先" apply_to="范围追踪,任务延续" strength="参考">
 {{CURRENT_CONVERSATION_MEMORY}}
 </当前会话记忆>
 
@@ -14,7 +14,7 @@
 {{RESPONSE_PREFERENCES}}
 </回答偏好>
 
-<持久事实 purpose="已验证背景事实" apply_to="推理,SQL生成" strength="参考">
+<持久事实 purpose="经范围过滤的历史参考；当前有效性需核验" apply_to="推理,SQL生成" strength="参考">
 {{DURABLE_FACTS}}
 </持久事实>
 

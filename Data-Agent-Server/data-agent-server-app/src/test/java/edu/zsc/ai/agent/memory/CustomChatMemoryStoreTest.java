@@ -2,8 +2,12 @@ package edu.zsc.ai.agent.memory;
 
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.ChatMessageSerializer;
 import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.data.message.UserMessage;
+import edu.zsc.ai.domain.model.entity.ai.StoredChatMessage;
+import edu.zsc.ai.domain.service.ai.AiConversationService;
+import edu.zsc.ai.domain.service.ai.AiMessageService;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -11,6 +15,10 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 class CustomChatMemoryStoreTest {
 
@@ -68,6 +76,40 @@ class CustomChatMemoryStoreTest {
         assertTrue(CustomChatMemoryStore.shouldPersistRuntimeMessage(UserMessage.from("u1")));
         assertTrue(CustomChatMemoryStore.shouldPersistRuntimeMessage(compactionContext("history")));
         assertEquals(false, CustomChatMemoryStore.shouldPersistRuntimeMessage(SystemMessage.from("runtime prompt")));
+    }
+
+    @Test
+    void getMessages_onlyLoadsAndOrdersPersistedMessages() {
+        AiMessageService messageService = mock(AiMessageService.class);
+        AiConversationService conversationService = mock(AiConversationService.class);
+        ChatMemoryCompressor compressor = mock(ChatMemoryCompressor.class);
+        CustomChatMemoryStore store = new CustomChatMemoryStore(messageService, conversationService, compressor);
+        ChatMessage user = UserMessage.from("u1");
+        when(messageService.getActiveByConversationIdOrderByCreatedAtAsc(10L)).thenReturn(List.of(
+                StoredChatMessage.builder().data(ChatMessageSerializer.messageToJson(user)).build()));
+
+        List<ChatMessage> result = store.getMessages(MemoryIdUtil.build(1L, 10L, "model"));
+
+        assertEquals(1, result.size());
+        assertEquals("u1", ((UserMessage) result.get(0)).singleText());
+        verify(conversationService).checkAccess(1L, 10L);
+        verifyNoInteractions(compressor);
+    }
+
+    @Test
+    void updateMessages_onlyPersistsFilteredMessages() {
+        AiMessageService messageService = mock(AiMessageService.class);
+        AiConversationService conversationService = mock(AiConversationService.class);
+        ChatMemoryCompressor compressor = mock(ChatMemoryCompressor.class);
+        CustomChatMemoryStore store = new CustomChatMemoryStore(messageService, conversationService, compressor);
+        List<ChatMessage> input = List.of(SystemMessage.from("runtime"), UserMessage.from("u1"));
+        List<ChatMessage> expected = List.of(input.get(1));
+
+        store.updateMessages(MemoryIdUtil.build(1L, 10L, "model"), input);
+
+        verify(conversationService).checkAccess(1L, 10L);
+        verify(messageService).appendConversationMessages(10L, expected);
+        verifyNoInteractions(compressor);
     }
 
     private static ChatMessage compactionContext(String body) {

@@ -46,15 +46,15 @@ public final class ProtocolStateCodec {
     }
 
     static boolean matches(JsonNode state, ResolvedModelConfig config) {
-        // Preserved-thinking providers (e.g. DeepSeek) treat reasoning as ordinary assistant content
-        // that must round-trip as "reasoning_content". It survives model switches (v4 <-> pro <-> flash)
-        // and key rotation, so only protocol identity and access scope gate replay, never the source model.
+        // Preserved Chat Completions reasoning survives changes to credentials and request options.
         boolean preserved = config.apiStyle() == ModelApiStyle.OPENAI_CHAT_COMPLETIONS
                 && OpenAiChatCompatibility.rules(config).preserveThinking();
+        // DeepSeek also requires reasoning replay across switches between its models.
+        boolean deepSeekReplay = preserved && "deepseek-chat-v1".equals(config.compatibilityProfile());
         return state.path("apiStyle").asText().equals(config.apiStyle().name())
-                && (preserved || state.path("connectionId").asText().equals(config.connectionId()))
-                && (preserved || state.path("modelId").asText().equals(config.modelId()))
-                && (preserved || state.path("endpoint").asText().equals(config.endpoint().toString()))
+                && (deepSeekReplay || state.path("connectionId").asText().equals(config.connectionId()))
+                && (deepSeekReplay || state.path("modelId").asText().equals(config.modelId()))
+                && (deepSeekReplay || state.path("endpoint").asText().equals(config.endpoint().toString()))
                 && state.path("ownerId").asText().equals(Long.toString(config.access().ownerId()))
                 && state.path("workspaceType").asText().equals(config.access().workspaceType().name())
                 && (preserved || state.path("connectionVersion").asLong(-1) == config.connectionVersion())

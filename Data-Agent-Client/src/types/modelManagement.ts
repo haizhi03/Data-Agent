@@ -6,7 +6,7 @@ export interface ConnectionTestInput {
   connectionId?: string; expectedVersion?: number; provider: string; apiStyle: ApiStyle;
   endpoint: string; compatibilityProfile: string; modelId: string; apiKey?: string;
 }
-export interface ConnectionTestResult { success: boolean; code: string; elapsedMs: number }
+export interface ConnectionTestResult { success: boolean; code: string; elapsedMs: number; upstreamStatus?: number | null; upstreamCode?: string | null }
 export interface ModelConnection {
   id: string; code: string; name: string; provider: string; apiStyle: ApiStyle; endpoint: string; requestUrl: string;
   compatibilityProfile: string; authType: string; hasCredential: boolean; credentialKind: string | null;

@@ -3,6 +3,7 @@ package edu.zsc.ai.config.ai.model;
 import dev.langchain4j.data.message.*;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import java.util.*;
+import dev.langchain4j.model.chat.response.ChatResponse;
 
 /** Closed business history can move between deployments; open tool chains cannot. */
 public final class ProtocolHistory {

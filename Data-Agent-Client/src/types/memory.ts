@@ -73,6 +73,9 @@ export const getDefaultMemorySubtype = (memoryType?: string | null): MemorySubTy
 export interface Memory {
   id: number;
   conversationId?: number | null;
+  connectionId?: number | null;
+  databaseName?: string | null;
+  schemaName?: string | null;
   scope: MemoryScope;
   memoryType: MemoryType;
   subType?: MemorySubType | null;
@@ -110,6 +113,9 @@ export interface MemorySearchResult {
   content: string;
   score: number;
   conversationId?: number | null;
+  connectionId?: number | null;
+  databaseName?: string | null;
+  schemaName?: string | null;
 }
 
 export interface MemoryMaintenanceReport {
@@ -121,7 +127,11 @@ export interface MemoryMaintenanceReport {
 }
 
 export interface MemoryCreateRequest {
+  clearDataScope?: boolean;
   conversationId?: number | null;
+  connectionId?: number | null;
+  databaseName?: string | null;
+  schemaName?: string | null;
   memoryType: MemoryType;
   scope?: MemoryScope;
   subType?: MemorySubType;

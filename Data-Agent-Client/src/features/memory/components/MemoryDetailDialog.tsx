@@ -128,6 +128,24 @@ export function MemoryDetailDialog({
           ) : (
             <div className="space-y-6">
               <form onSubmit={onSubmit} className="space-y-6">
+                {memoryForm.memoryType !== 'PREFERENCE' ? (
+                  <div className="space-y-3 rounded-xl border theme-border p-4">
+                    <p className="text-sm theme-text-secondary">
+                      {t('memoryPage.dataScopeHint', { defaultValue: '绑定连接、数据库和 Schema 后，记忆仅在匹配范围内使用。未绑定的记忆只在来源会话中使用。' })}
+                    </p>
+                    <div className="grid gap-3 md:grid-cols-3">
+                      {(['connectionId', 'databaseName', 'schemaName'] as const).map((field) => (
+                        <div className="space-y-2" key={field}>
+                          <label className="text-sm font-medium theme-text-primary" htmlFor={`memory-${field}`}>
+                            {t(`memoryPage.dataScope.${field}`, { defaultValue: field === 'connectionId' ? '连接 ID' : field === 'databaseName' ? '数据库 / Catalog' : 'Schema' })}
+                          </label>
+                          <Input id={`memory-${field}`} value={memoryForm[field]} onChange={onInputChange(field)} />
+                          {formErrors[field] ? <p className="text-sm text-destructive">{formErrors[field]}</p> : null}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
                 <div className="grid gap-4 md:grid-cols-2">
                   <div className="space-y-2">
                     <label className="text-sm font-medium theme-text-primary">{t(I18N_KEYS.MEMORY_PAGE.FIELD_CONVERSATION_ID)}</label>

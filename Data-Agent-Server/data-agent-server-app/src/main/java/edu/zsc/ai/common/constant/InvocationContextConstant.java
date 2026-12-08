@@ -21,6 +21,9 @@ public final class InvocationContextConstant {
     public static final String MODEL_NAME = "modelName";
     public static final String MODEL_RUN_SNAPSHOT = "modelRunSnapshot";
     public static final String LANGUAGE = "language";
+    public static final String MEMORY_EXPECTED_UPDATED_AT = "memoryExpectedUpdatedAt";
+    public static final String MEMORY_EXPECTED_ABSENT = "memoryExpectedAbsent";
+    public static final String MEMORY_PROCESSED_UP_TO = "memoryProcessedUpTo";
 
     public static final String WORKSPACE_TYPE = "workspaceType";
     public static final String ORG_ID = "orgId";

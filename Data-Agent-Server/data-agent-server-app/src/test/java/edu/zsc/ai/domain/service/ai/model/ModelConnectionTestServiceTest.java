@@ -82,6 +82,14 @@ class ModelConnectionTestServiceTest {
             verify(probe).test(argThat(config->config.modelId().equals(model) && config.compatibilityProfile().equals("qwen-chat-v1")),eq("fixture-key"));
         }
     }
+    @Test void alwaysThinkingConnectionsUseTheirCapabilityDefaultsAndAnAdequateProbeBudget() {
+        var input=new ModelManagementRequests.ConnectionTest(null,null,"MOONSHOT",ModelApiStyle.OPENAI_CHAT_COMPLETIONS,
+                "https://api.moonshot.cn/v1","kimi-chat-v1","kimi-k3.1-pro","kimi-draft-key");
+        assertTrue(tests.test(input).success());
+        verify(probe).test(argThat(config->config.options().thinkingMode()==MultiProviderProperties.ThinkingMode.ENABLED
+                && "low".equals(config.options().reasoningEffort()) && config.options().maxOutputTokens()==16384
+                && config.maxContextTokens()==1_048_576),eq("kimi-draft-key"));
+    }
     @Test void invalidFieldsReturnSpecificSafeMessagesWithoutBlamingTheModelName() throws Exception {
         var mvc=MockMvcBuilders.standaloneSetup(new ModelManagementController(management,mock(ModelDiagnosticService.class),tests))
                 .setControllerAdvice(new ModelManagementErrorHandler()).build();
@@ -177,6 +185,16 @@ class ModelConnectionTestServiceTest {
         organization(1,90);when(organizations.loadActiveMembership(1,90)).thenReturn(new OrgMemberContext(90,1,OrganizationRoleEnum.COMMON));
         mvc.perform(post("/api/ai/model-connections/test").contentType("application/json").content(ModelManagementJson.write(draft())))
                 .andExpect(status().isForbidden());verify(probe,times(2)).test(any(),anyString());
+    }
+    @Test void returnsProviderStatusAndSafeTypeSoPermissionFailuresAreNotReportedAsInvalidKeys() throws Exception {
+        var mvc=MockMvcBuilders.standaloneSetup(new ModelManagementController(management,mock(ModelDiagnosticService.class),tests))
+                .setControllerAdvice(new ModelManagementErrorHandler()).build();
+        doThrow(new ModelIntegrationException("MODEL_ACCESS_DENIED",HttpStatus.BAD_GATEWAY,403,"permission_denied_error"))
+                .when(probe).test(any(),anyString());
+        mvc.perform(post("/api/ai/model-connections/test").contentType("application/json").content(ModelManagementJson.write(draft())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.code").value("MODEL_ACCESS_DENIED"))
+                .andExpect(jsonPath("$.data.upstreamStatus").value(403)).andExpect(jsonPath("$.data.upstreamCode").value("permission_denied_error"))
+                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("draft-fixture-key"))));
     }
     private static void personal(long user){RequestContext.set(RequestContextInfo.builder().userId(user).workspaceType(WorkspaceTypeEnum.PERSONAL).build());}
     private static void organization(long user,long org){RequestContext.set(RequestContextInfo.builder().userId(user).workspaceType(WorkspaceTypeEnum.ORGANIZATION).orgId(org).build());}

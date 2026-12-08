@@ -15,6 +15,7 @@ import { useMentionLogic } from './hooks/useMentionLogic';
 import { useKeyboardHandler } from './hooks/useKeyboardHandler';
 import { useInputChangeHandler } from './hooks/useInputChangeHandler';
 import { I18N_KEYS } from '../../constants/i18nKeys';
+import { modelContextUsage } from '../../lib/chatContextUsage';
 import { useErQueryFocusStore } from '../../store/erQueryFocusStore';
 
 function formatDetailedTokenCount(value: number | null): string {
@@ -120,16 +121,9 @@ export function ChatInput() {
   );
   const CurrentAgentIcon = AGENT_CONFIG[agent].icon;
   const contextUsage = useMemo(() => {
-    const threshold = modelOptions.find((option) => option.modelName === model)?.memoryThreshold ?? null;
-    if (threshold == null || threshold <= 0 || conversationTokenCount == null || conversationTokenCount <= 0) {
-      return null;
-    }
-
-    const ratio = conversationTokenCount / threshold;
-    const displayPercent = ratio > 1
-      ? '100+'
-      : String(Math.max(1, Math.round(ratio * 100)));
-    const progressPercent = Math.min(100, Math.max(1, ratio * 100));
+    const usage = modelContextUsage(conversationTokenCount, modelOptions.find((option) => option.modelName === model));
+    if (!usage) return null;
+    const { limit, ratio, displayPercent, progressPercent } = usage;
     const tone =
       ratio >= 0.9 ? 'danger'
         : ratio >= 0.7 ? 'warning'
@@ -152,7 +146,7 @@ export function ChatInput() {
       textClassName,
       title: `${t(I18N_KEYS.AI.CONTEXT_USAGE_TITLE)}\n${t(I18N_KEYS.AI.CONTEXT_USAGE_TOOLTIP, {
         used: formatDetailedTokenCount(conversationTokenCount),
-        limit: formatDetailedTokenCount(threshold),
+        limit: formatDetailedTokenCount(limit),
       })}`,
     } as const;
   }, [conversationTokenCount, model, modelOptions, t]);

@@ -13,6 +13,13 @@ public class MemoryUpdateRequest {
     @Size(max = 32, message = "scope must not exceed 32 characters")
     private String scope;
 
+    /** Database binding; language/format preferences remain global. */
+    private Boolean clearDataScope;
+    private Long connectionId;
+    private String databaseName;
+    private String schemaName;
+
+
     @Size(max = 64, message = "subType must not exceed 64 characters")
     private String subType;
 

@@ -70,12 +70,20 @@ export function ConnectionTestPanel({ value, connectionId, profiles, secret, has
     {compact && <p className="text-xs text-muted-foreground">{tr('hint')}</p>}
     {!ready && <p className="text-xs text-muted-foreground">{tr('required')}</p>}
     {testing && <p role="status" className="text-sm text-muted-foreground">{tr('running')}</p>}
-    {result && <div role={result.success ? 'status' : 'alert'} className={`flex items-start gap-2 rounded-md p-3 text-sm ${result.success ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400' : 'bg-destructive/10 text-destructive'}`}>
+    {result && <ConnectionTestFeedback result={result} />}
+  </section>;
+}
+
+export function ConnectionTestFeedback({ result }: { result: ConnectionTestResult }) {
+  const { t } = useTranslation();
+  const tr = (key: string) => t(`model_settings.connection_test.${key}`);
+  return <div role={result.success ? 'status' : 'alert'} className={`flex items-start gap-2 rounded-md p-3 text-sm ${result.success ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400' : 'bg-destructive/10 text-destructive'}`}>
       {result.success ? <CheckCircle2 size={17} className="shrink-0 mt-0.5" /> : <XCircle size={17} className="shrink-0 mt-0.5" />}
       <div><p className="font-medium">{tr(result.success ? 'success' : 'failure')}</p>
         <p className="mt-1">{tr(`codes.${connectionTestCode(result.code)}`)}</p>
+        {result.upstreamStatus != null && <p className="text-xs mt-1">{tr('upstream_status')}: {result.upstreamStatus}</p>}
+        {result.upstreamCode && <p className="text-xs mt-1 break-all">{tr('upstream_code')}: {result.upstreamCode}</p>}
         {Number.isFinite(result.elapsedMs) && result.elapsedMs > 0 && <p className="text-xs mt-1">{tr('elapsed')}: {Math.round(result.elapsedMs)} ms</p>}
       </div>
-    </div>}
-  </section>;
+    </div>;
 }

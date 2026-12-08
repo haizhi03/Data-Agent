@@ -133,6 +133,10 @@ export interface DoneMetadata {
   toolCount?: number;
   toolCounts?: Record<string, number>;
   totalTokens?: number;
+  /** Latest model context estimate, independent of cumulative billed usage. */
+  contextTokens?: number;
+  contextTokensEstimated?: boolean;
+  maxContextTokens?: number;
   outputTokens?: number;
   memoryCompressed?: boolean;
   tokenCountBefore?: number;

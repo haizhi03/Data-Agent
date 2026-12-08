@@ -40,6 +40,8 @@ export const STATUS_LABEL_KEYS: Record<string, string> = {
   MODEL_MANAGEMENT_UNAVAILABLE: 'ai.model_errors.unavailable',
   MODEL_CAPABILITY_UNSUPPORTED: 'ai.model_errors.capability',
   MODEL_AUTH_FAILED: 'ai.model_errors.auth',
+  MODEL_ACCESS_DENIED: 'ai.model_errors.access',
+  MODEL_UPSTREAM_NOT_FOUND: 'ai.model_errors.unavailable',
   MODEL_RATE_LIMITED: 'ai.model_errors.rate_limit',
   MODEL_UPSTREAM_TIMEOUT: 'ai.model_errors.timeout',
   MODEL_UPSTREAM_UNAVAILABLE: 'ai.model_errors.upstream',

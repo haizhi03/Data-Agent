@@ -26,6 +26,7 @@ public final class ModelRunSnapshot {
     private final Set<Runnable> cancellations = ConcurrentHashMap.newKeySet();
     private final ConcurrentHashMap<String, ToolOutcome> tools = new ConcurrentHashMap<>();
     private final AtomicInteger toolCount = new AtomicInteger();
+    private final ConcurrentHashMap<ModelPurpose, Integer> contextTokens = new ConcurrentHashMap<>();
 
     public ModelRunSnapshot(Map<ModelPurpose, ResolvedModelConfig> models, int maxCalls) {
         this.models = Map.copyOf(models);
@@ -33,6 +34,12 @@ public final class ModelRunSnapshot {
     }
     public String runId() { return runId; }
     public ResolvedModelConfig model(ModelPurpose purpose) { return models.get(purpose); }
+    /** Latest request view for a purpose, never the sum of repeated model calls. */
+    public void recordContextTokens(ModelPurpose purpose, int tokens) {
+        if (tokens < 0) throw new IllegalArgumentException("Invalid context token estimate");
+        contextTokens.put(purpose, tokens);
+    }
+    public Integer contextTokens(ModelPurpose purpose) { return contextTokens.get(purpose); }
     public void beforeCall() {
         ensureActive();
         if (calls.incrementAndGet() > maxCalls) {

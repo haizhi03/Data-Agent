@@ -33,7 +33,8 @@ public class CurrentConversationMemoryStrategy extends AbstractRuntimeContextHan
                 context.getLanguage(),
                 "当前会话工作记忆：",
                 "当前会话工作记忆：")
-                + "\n"
+                + "\n历史派生状态：没有来源消息 ID 的旧结论按未核实处理；已有来源仅证明当时观察。"
+                + "表结构、行数等可变化事实影响当前决策时，先回读来源并重新查询验证。当前用户原文和纠正优先。\n"
                 + markdown.strip();
     }
 }

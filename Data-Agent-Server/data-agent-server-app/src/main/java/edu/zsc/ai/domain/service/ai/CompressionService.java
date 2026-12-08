@@ -7,8 +7,9 @@ import java.util.List;
 
 public interface CompressionService {
 
-    /**
-     * Compresses a list of chat messages into a structured summary string.
-     */
-    CompressionResult compress(List<ChatMessage> messages);
+    default CompressionResult compress(List<ChatMessage> messages) {
+        return compress(messages, null);
+    }
+
+    CompressionResult compress(List<ChatMessage> messages, String previousSummary);
 }

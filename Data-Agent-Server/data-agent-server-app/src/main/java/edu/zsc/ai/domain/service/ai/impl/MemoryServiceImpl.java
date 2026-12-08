@@ -43,7 +43,10 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.io.Serializable;
 import java.nio.charset.StandardCharsets;
@@ -68,6 +71,8 @@ public class MemoryServiceImpl extends ServiceImpl<AiMemoryMapper, AiMemory> imp
     private final EmbeddingModel embeddingModel;
     private final MemoryProperties memoryProperties;
     private final AiConversationMemoryCursorService cursorService;
+    @Autowired(required = false)
+    private JdbcTemplate jdbcTemplate;
     private final ConversationWorkingMemoryValidator conversationWorkingMemoryValidator = new ConversationWorkingMemoryValidator();
     private final ConversationWorkingMemoryRenderer conversationWorkingMemoryRenderer = new ConversationWorkingMemoryRenderer();
 
@@ -236,10 +241,18 @@ public class MemoryServiceImpl extends ServiceImpl<AiMemoryMapper, AiMemory> imp
                     false);
         }
         try {
-            Embedding queryEmbedding = embeddingModel.embed(queryText).content();
+            Embedding queryEmbedding = edu.zsc.ai.domain.service.ai.recall.MemoryRecallExecution.embedding(
+                    queryText, () -> embeddingModel.embed(queryText).content());
             var baseFilter = MetadataFilterBuilder.metadataKey(MemoryMetadataConstant.USER_ID).isEqualTo(userId)
                     .and(MetadataFilterBuilder.metadataKey(MemoryMetadataConstant.ENABLE).isEqualTo(ENABLED_MEMORY_VALUE));
-            var filter = baseFilter;
+            var dataFilter = MetadataFilterBuilder.metadataKey(MemoryMetadataConstant.MEMORY_TYPE).isEqualTo("PREFERENCE");
+            if (RequestContext.getConnectionId() != null) {
+                var bound = MetadataFilterBuilder.metadataKey("data_connection_id").isEqualTo(RequestContext.getConnectionId());
+                dataFilter = dataFilter.or(bound);
+            }
+            if (conversationId != null && RequestContext.getConnectionId() == null) dataFilter = dataFilter.or(
+                    MetadataFilterBuilder.metadataKey(MemoryMetadataConstant.CONVERSATION_ID).isEqualTo(conversationId));
+            var filter = baseFilter.and(dataFilter);
             if (StringUtils.isNotBlank(normalizedScope)) {
                 filter = filter.and(MetadataFilterBuilder.metadataKey(MemoryMetadataConstant.SCOPE).isEqualTo(normalizedScope));
             }
@@ -258,8 +271,16 @@ public class MemoryServiceImpl extends ServiceImpl<AiMemoryMapper, AiMemory> imp
                     .build();
 
             EmbeddingSearchResult<TextSegment> searchResult = memoryEmbeddingStore.search(request);
+            List<Long> candidateIds = searchResult.matches().stream()
+                    .map(match -> match.embedded().metadata().getLong(MemoryMetadataConstant.MEMORY_ID))
+                    .filter(Objects::nonNull).distinct().toList();
+            Map<Long, AiMemory> authoritative = loadRecallCandidates(candidateIds).stream()
+                    .filter(memory -> Objects.equals(userId, memory.getUserId()))
+                    .filter(memory -> Objects.equals(ENABLED_MEMORY_VALUE, memory.getEnable()))
+                    .collect(java.util.stream.Collectors.toMap(AiMemory::getId, java.util.function.Function.identity()));
             List<MemorySearchResult> results = searchResult.matches().stream()
-                    .map(this::toMemorySearchResult)
+                    .filter(match -> authoritative.containsKey(match.embedded().metadata().getLong(MemoryMetadataConstant.MEMORY_ID)))
+                    .map(match -> toMemorySearchResult(authoritative.get(match.embedded().metadata().getLong(MemoryMetadataConstant.MEMORY_ID)), match.score()))
                     .filter(result -> matchesScope(result, normalizedScope))
                     .filter(result -> matchesMemoryType(result, normalizedMemoryType))
                     .filter(result -> matchesSubType(result, normalizedSubType))
@@ -291,6 +312,7 @@ public class MemoryServiceImpl extends ServiceImpl<AiMemoryMapper, AiMemory> imp
                 .map(result -> MemorySearchResult.builder()
                         .id(result.getId())
                         .scope(result.getScope())
+                        .connectionId(result.getConnectionId()).databaseName(result.getDatabaseName()).schemaName(result.getSchemaName())
                         .memoryType(result.getMemoryType())
                         .subType(result.getSubType())
                         .title(result.getTitle())
@@ -378,8 +400,20 @@ public class MemoryServiceImpl extends ServiceImpl<AiMemoryMapper, AiMemory> imp
     }
 
     @Override
+    public AiMemory getMemoryForCurrentDataScope(Long memoryId) {
+        AiMemory memory = getByIdForCurrentUser(memoryId);
+        BusinessException.assertTrue(Objects.equals(memory.getEnable(), ENABLED_MEMORY_VALUE)
+                && isVisibleToCurrentContext(toMemorySearchResult(memory, 0), RequestContext.getConversationId()),
+                "Memory is outside the current database scope");
+        return memory;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
     public AiMemory createManualMemory(MemoryCreateRequest request) {
         Long userId = requireUserId();
+        lockConversation(request.getConversationId() != null
+                ? request.getConversationId() : RequestContext.getConversationId());
         LocalDateTime now = LocalDateTime.now();
         String content = StringUtils.trimToEmpty(request.getContent());
         String scope = resolveScopeOrDefault(request.getScope(), DEFAULT_SCOPE);
@@ -402,6 +436,7 @@ public class MemoryServiceImpl extends ServiceImpl<AiMemoryMapper, AiMemory> imp
         AiMemory existingPreference = findLatestEnabledPreferenceMemory(userId, memoryType, subType, null);
         if (existingPreference != null) {
             MemoryMutationConverter.apply(existingPreference, mutation);
+            applyDataScope(existingPreference, request.getConnectionId(), request.getDatabaseName(), request.getSchemaName(), Boolean.TRUE.equals(request.getClearDataScope()));
             updateById(existingPreference);
             disableConflictingEnabledPreferenceMemories(userId, subType, existingPreference.getId(), now);
             rebuildEmbedding(existingPreference);
@@ -409,6 +444,7 @@ public class MemoryServiceImpl extends ServiceImpl<AiMemoryMapper, AiMemory> imp
             return existingPreference;
         }
         AiMemory memory = MemoryMutationConverter.create(userId, mutation);
+        applyDataScope(memory, request.getConnectionId(), request.getDatabaseName(), request.getSchemaName(), Boolean.TRUE.equals(request.getClearDataScope()));
         save(memory);
         rebuildEmbedding(memory);
         recordMemoryMutation(MemoryLogConstant.EVENT_MEMORY_MANUAL_CREATE, memory, null);
@@ -416,8 +452,10 @@ public class MemoryServiceImpl extends ServiceImpl<AiMemoryMapper, AiMemory> imp
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public AiMemory updateMemory(Long memoryId, MemoryUpdateRequest request) {
         AiMemory memory = getByIdForCurrentUser(memoryId);
+        lockConversation(memory.getConversationId());
         String content = StringUtils.trimToEmpty(request.getContent());
         String targetScope = resolveScopeOrDefault(request.getScope(), StringUtils.defaultIfBlank(memory.getScope(), DEFAULT_SCOPE));
         String memoryType = resolveMemoryType(request.getMemoryType());
@@ -438,6 +476,8 @@ public class MemoryServiceImpl extends ServiceImpl<AiMemoryMapper, AiMemory> imp
                 LocalDateTime.now()
         );
         MemoryMutationConverter.apply(memory, mutation);
+        memory.setWorkingMemoryJson(null);
+        applyDataScope(memory, request.getConnectionId(), request.getDatabaseName(), request.getSchemaName(), Boolean.TRUE.equals(request.getClearDataScope()));
         updateById(memory);
         disableConflictingEnabledPreferenceMemories(memory.getUserId(), subType, memory.getId(), memory.getUpdatedAt());
         rebuildEmbedding(memory);
@@ -446,21 +486,48 @@ public class MemoryServiceImpl extends ServiceImpl<AiMemoryMapper, AiMemory> imp
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public MemoryWriteResult mutateAgentMemory(MemoryMutationRequest request) {
         Long userId = requireUserId();
+        lockConversation(RequestContext.getConversationId());
         BusinessException.assertNotNull(request, "memory mutation request is required");
+        var batch = request.getBatchCommit();
+        edu.zsc.ai.domain.service.ai.autowrite.MemoryBatchCommitSupport batchCommit = null;
+        if (batch != null) {
+            BusinessException.assertNotNull(jdbcTemplate, "Batch persistence requires JDBC");
+            batchCommit = new edu.zsc.ai.domain.service.ai.autowrite.MemoryBatchCommitSupport(jdbcTemplate);
+            batchCommit.verify(batch, userId, RequestContext.getConversationId());
+        }
+        if (batch == null && request.getExpectedProcessedMessageId() != null && jdbcTemplate != null) {
+            List<Long> latest = jdbcTemplate.queryForList(
+                    "SELECT id FROM ai_stored_chat_message WHERE conversation_id = ? AND status NOT IN (?, ?) "
+                            + "ORDER BY created_at DESC, id DESC LIMIT 1",
+                    Long.class, RequestContext.getConversationId(),
+                    edu.zsc.ai.common.enums.ai.MessageStatusEnum.COMPRESSED.getCode(),
+                    edu.zsc.ai.common.enums.ai.MessageStatusEnum.DELETED.getCode());
+            if (latest.isEmpty() || !Objects.equals(latest.get(0), request.getExpectedProcessedMessageId())) {
+                throw BusinessException.badRequest("会话已产生新消息，过期后台记忆未写入");
+            }
+        }
         MemoryOperationEnum operation = resolveOperation(request.getOperation());
         MutationExecution execution = switch (operation) {
             case CREATE -> createAgentMemory(request, userId);
             case UPDATE -> updateAgentMemory(request);
             case DELETE -> softDeleteAgentMemory(request);
         };
+        if (batchCommit != null) batchCommit.advance(batch);
         recordMemoryMutation(MemoryLogConstant.EVENT_MEMORY_AGENT_WRITE, execution.memory(),
                 fieldsOf(MemoryLogConstant.FIELD_ACTION, execution.action().getCode()));
         return MemoryWriteResult.builder()
                 .memory(execution.memory())
                 .action(execution.action())
                 .build();
+    }
+
+    private void lockConversation(Long conversationId) {
+        if (jdbcTemplate != null && conversationId != null) {
+            jdbcTemplate.queryForObject("SELECT pg_advisory_xact_lock(?::bigint)", Object.class, conversationId);
+        }
     }
 
     @Override
@@ -512,6 +579,9 @@ public class MemoryServiceImpl extends ServiceImpl<AiMemoryMapper, AiMemory> imp
         return MemorySearchResult.builder()
                 .id(metadata.getLong(MemoryMetadataConstant.MEMORY_ID))
                 .scope(blankToNull(metadata.getString(MemoryMetadataConstant.SCOPE)))
+                .connectionId(metadata.getLong("data_connection_id"))
+                .databaseName(blankToNull(metadata.getString("data_database_name")))
+                .schemaName(blankToNull(metadata.getString("data_schema_name")))
                 .memoryType(metadata.getString(MemoryMetadataConstant.MEMORY_TYPE))
                 .subType(blankToNull(metadata.getString(MemoryMetadataConstant.SUB_TYPE)))
                 .title(blankToNull(metadata.getString(MemoryMetadataConstant.TITLE)))
@@ -529,6 +599,7 @@ public class MemoryServiceImpl extends ServiceImpl<AiMemoryMapper, AiMemory> imp
         return MemorySearchResult.builder()
                 .id(memory.getId())
                 .scope(memory.getScope())
+                .connectionId(memory.getConnectionId()).databaseName(memory.getDatabaseName()).schemaName(memory.getSchemaName())
                 .memoryType(memory.getMemoryType())
                 .subType(memory.getSubType())
                 .title(memory.getTitle())
@@ -544,6 +615,9 @@ public class MemoryServiceImpl extends ServiceImpl<AiMemoryMapper, AiMemory> imp
 
     private void rebuildEmbedding(AiMemory memory) {
         removeEmbeddingQuietly(memory.getId());
+        // Working memory is loaded directly by conversation, not through semantic search.
+        // Avoid a remote embedding request while holding its save transaction and lock.
+        if (MemorySubTypeEnum.CONVERSATION_WORKING_MEMORY.getCode().equals(memory.getSubType())) return;
         if (!Objects.equals(memory.getEnable(), ENABLED_MEMORY_VALUE) || StringUtils.isBlank(memory.getContent())) {
             return;
         }
@@ -562,6 +636,9 @@ public class MemoryServiceImpl extends ServiceImpl<AiMemoryMapper, AiMemory> imp
                     .put(MemoryMetadataConstant.UPDATED_AT, memory.getUpdatedAt() == null ? "" : memory.getUpdatedAt().toString())
                     .put(MemoryMetadataConstant.CONVERSATION_ID, memory.getConversationId())
                     .put(MemoryMetadataConstant.MEMORY_ID, memory.getId());
+            if (memory.getConnectionId() != null) metadata.put("data_connection_id", memory.getConnectionId());
+            if (memory.getDatabaseName() != null) metadata.put("data_database_name", memory.getDatabaseName());
+            if (memory.getSchemaName() != null) metadata.put("data_schema_name", memory.getSchemaName());
             memoryEmbeddingStore.addAll(
                     List.of(embeddingStoreId(memory.getId())),
                     List.of(embedding),
@@ -632,7 +709,8 @@ public class MemoryServiceImpl extends ServiceImpl<AiMemoryMapper, AiMemory> imp
         String title = resolveTitle(request.getTitle(), content);
         String reason = StringUtils.trimToNull(request.getReason());
         if (isConversationWorkingMemory(scope, memoryType, subType)) {
-            renderedContent = normalizeConversationWorkingMemoryContent(content);
+            var normalized = normalizeConversationWorkingMemoryContent(content);
+            renderedContent = conversationWorkingMemoryRenderer.render(normalized);
             title = defaultConversationWorkingMemoryTitle(request.getTitle());
             return upsertConversationWorkingMemory(
                     userId,
@@ -642,8 +720,11 @@ public class MemoryServiceImpl extends ServiceImpl<AiMemoryMapper, AiMemory> imp
                     subType,
                     title,
                     renderedContent,
+                    JsonUtil.object2json(normalized),
                     reason,
-                    now);
+                    now,
+                    request.getExpectedWorkingMemoryUpdatedAt(),
+                    Boolean.TRUE.equals(request.getExpectedWorkingMemoryAbsent()));
         }
         MemoryMutationConverter.Mutation mutation = new MemoryMutationConverter.Mutation(
                 RequestContext.getConversationId(),
@@ -659,6 +740,7 @@ public class MemoryServiceImpl extends ServiceImpl<AiMemoryMapper, AiMemory> imp
                 now
         );
         AiMemory memory = MemoryMutationConverter.create(userId, mutation);
+        applyDataScope(memory, request.getConnectionId(), request.getDatabaseName(), request.getSchemaName(), Boolean.TRUE.equals(request.getClearDataScope()));
         save(memory);
         disableConflictingEnabledPreferenceMemories(userId, subType, memory.getId(), now);
         rebuildEmbedding(memory);
@@ -677,8 +759,22 @@ public class MemoryServiceImpl extends ServiceImpl<AiMemoryMapper, AiMemory> imp
         validatePreferenceScope(targetScope, memoryType);
         String content = requireMutationContent(request.getContent());
         String renderedContent = content;
-        if (isConversationWorkingMemory(targetScope, memoryType, subType)) {
-            renderedContent = normalizeConversationWorkingMemoryContent(content);
+        boolean workingMemory = isConversationWorkingMemory(targetScope, memoryType, subType);
+        LocalDateTime sourceVersion = memory.getUpdatedAt();
+        if (workingMemory && Boolean.TRUE.equals(request.getExpectedWorkingMemoryAbsent())) {
+            throw BusinessException.badRequest("工作记忆已创建，过期后台结果未覆盖当前版本");
+        }
+        if (workingMemory && StringUtils.isNotBlank(request.getExpectedWorkingMemoryUpdatedAt())
+                && (sourceVersion == null
+                || !request.getExpectedWorkingMemoryUpdatedAt().equals(sourceVersion.toString()))) {
+            throw BusinessException.badRequest("工作记忆已更新，过期后台结果未覆盖当前版本");
+        }
+        if (workingMemory) {
+            var normalized = normalizeConversationWorkingMemoryContent(content);
+            renderedContent = conversationWorkingMemoryRenderer.render(normalized);
+            memory.setWorkingMemoryJson(JsonUtil.object2json(normalized));
+        } else {
+            memory.setWorkingMemoryJson(null);
         }
         String title = StringUtils.isBlank(request.getTitle())
                 ? StringUtils.defaultIfBlank(memory.getTitle(),
@@ -705,7 +801,15 @@ public class MemoryServiceImpl extends ServiceImpl<AiMemoryMapper, AiMemory> imp
                 LocalDateTime.now()
         );
         MemoryMutationConverter.apply(memory, mutation);
-        updateById(memory);
+        if (!workingMemory) applyDataScope(memory, request.getConnectionId(), request.getDatabaseName(), request.getSchemaName(), Boolean.TRUE.equals(request.getClearDataScope()));
+        boolean updated = workingMemory && StringUtils.isNotBlank(request.getExpectedWorkingMemoryUpdatedAt())
+                ? update(memory, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<AiMemory>()
+                        .eq(AiMemory::getId, memory.getId())
+                        .eq(AiMemory::getUpdatedAt, sourceVersion))
+                : updateById(memory);
+        if (!updated) {
+            throw BusinessException.badRequest("工作记忆已更新，过期后台结果未覆盖当前版本");
+        }
         disableConflictingEnabledPreferenceMemories(memory.getUserId(), subType, memory.getId(), memory.getUpdatedAt());
         rebuildEmbedding(memory);
         return new MutationExecution(memory, MemoryToolActionEnum.UPDATED);
@@ -728,10 +832,21 @@ public class MemoryServiceImpl extends ServiceImpl<AiMemoryMapper, AiMemory> imp
                                                               String subType,
                                                               String title,
                                                               String content,
+                                                              String workingMemoryJson,
                                                               String reason,
-                                                              LocalDateTime now) {
+                                                              LocalDateTime now,
+                                                              String expectedWorkingMemoryUpdatedAt,
+                                                              boolean expectedWorkingMemoryAbsent) {
         AiMemory existing = findAndNormalizeConversationWorkingMemory(userId, conversationId);
         if (existing != null) {
+            if (expectedWorkingMemoryAbsent) {
+                throw BusinessException.badRequest("工作记忆已创建，过期后台结果未覆盖当前版本");
+            }
+            LocalDateTime sourceVersion = existing.getUpdatedAt();
+            if (StringUtils.isNotBlank(expectedWorkingMemoryUpdatedAt)
+                    && (sourceVersion == null || !expectedWorkingMemoryUpdatedAt.equals(sourceVersion.toString()))) {
+                throw BusinessException.badRequest("工作记忆已更新，过期后台结果未覆盖当前版本");
+            }
             existing.setConversationId(conversationId);
             existing.setScope(scope);
             existing.setMemoryType(memoryType);
@@ -739,12 +854,23 @@ public class MemoryServiceImpl extends ServiceImpl<AiMemoryMapper, AiMemory> imp
             existing.setSourceType(AGENT_SOURCE_TYPE);
             existing.setTitle(title);
             existing.setContent(content);
+            existing.setWorkingMemoryJson(workingMemoryJson);
             existing.setReason(reason);
             existing.setEnable(ENABLED_MEMORY_VALUE);
             existing.setUpdatedAt(now);
-            updateById(existing);
+            boolean updated = StringUtils.isBlank(expectedWorkingMemoryUpdatedAt)
+                    ? updateById(existing)
+                    : update(existing, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<AiMemory>()
+                            .eq(AiMemory::getId, existing.getId())
+                            .eq(AiMemory::getUpdatedAt, sourceVersion));
+            if (!updated) {
+                throw BusinessException.badRequest("工作记忆已更新，过期后台结果未覆盖当前版本");
+            }
             rebuildEmbedding(existing);
             return new MutationExecution(existing, MemoryToolActionEnum.UPDATED);
+        }
+        if (StringUtils.isNotBlank(expectedWorkingMemoryUpdatedAt)) {
+            throw BusinessException.badRequest("工作记忆已更新，过期后台结果未覆盖当前版本");
         }
 
         MemoryMutationConverter.Mutation mutation = new MemoryMutationConverter.Mutation(
@@ -761,7 +887,8 @@ public class MemoryServiceImpl extends ServiceImpl<AiMemoryMapper, AiMemory> imp
                 now
         );
         AiMemory memory = MemoryMutationConverter.create(userId, mutation);
-        save(memory);
+        memory.setWorkingMemoryJson(workingMemoryJson);
+        BusinessException.assertTrue(save(memory), "Working memory save failed");
         rebuildEmbedding(memory);
         return new MutationExecution(memory, MemoryToolActionEnum.CREATED);
     }
@@ -793,11 +920,45 @@ public class MemoryServiceImpl extends ServiceImpl<AiMemoryMapper, AiMemory> imp
         return conversationId;
     }
 
-    private String normalizeConversationWorkingMemoryContent(String content) {
+    @Override
+    public List<edu.zsc.ai.domain.model.entity.ai.StoredChatMessage> loadEvidenceMessages(List<Long> sourceMessageIds) {
+        BusinessException.assertNotNull(RequestContext.getConversationId(), "Conversation context required");
+        BusinessException.assertNotNull(requireUserId(), "User context required");
+        BusinessException.assertNotNull(jdbcTemplate, "Evidence persistence unavailable");
+        var ids = sourceMessageIds.stream().filter(Objects::nonNull).distinct().toList();
+        if (ids.isEmpty()) return List.of();
+        BusinessException.assertTrue(ids.size() <= 1000, "Too many evidence references");
+        String placeholders = String.join(",", Collections.nCopies(ids.size(), "?"));
+        String columns = "id, conversation_id, role, data, created_at";
+        String sql = "WITH sources AS (SELECT " + columns + " FROM ai_stored_chat_message m "
+                + "WHERE conversation_id = ? AND status <> ? AND role IN ('USER','TOOL_EXECUTION_RESULT') "
+                + "AND id IN (" + placeholders + ") AND EXISTS (SELECT 1 FROM ai_conversation c "
+                + "WHERE c.id = m.conversation_id AND c.user_id = ?)) "
+                + "SELECT " + columns + " FROM sources UNION SELECT p.id, p.conversation_id, p.role, p.data, p.created_at "
+                + "FROM sources s CROSS JOIN LATERAL (SELECT " + columns + " FROM ai_stored_chat_message p "
+                + "WHERE p.conversation_id = s.conversation_id AND p.id < s.id AND p.role = 'AI' "
+                + "AND p.status <> ? ORDER BY p.id DESC LIMIT 1) p WHERE s.role = 'TOOL_EXECUTION_RESULT' ORDER BY id";
+        List<Object> params = new ArrayList<>();
+        params.add(RequestContext.getConversationId()); params.add(edu.zsc.ai.common.enums.ai.MessageStatusEnum.DELETED.getCode());
+        params.addAll(ids); params.add(RequestContext.getUserId());
+        params.add(edu.zsc.ai.common.enums.ai.MessageStatusEnum.DELETED.getCode());
+        return jdbcTemplate.query(sql,
+                (rs, row) -> edu.zsc.ai.domain.model.entity.ai.StoredChatMessage.builder()
+                        .id(rs.getLong("id")).conversationId(rs.getLong("conversation_id"))
+                        .role(rs.getString("role")).data(rs.getString("data"))
+                        .createdAt(rs.getTimestamp("created_at").toLocalDateTime()).build(), params.toArray());
+    }
+
+    private ConversationWorkingMemoryDraft normalizeConversationWorkingMemoryContent(String content) {
         try {
             ConversationWorkingMemoryDraft draft = JsonUtil.json2Object(content, ConversationWorkingMemoryDraft.class);
             ConversationWorkingMemoryDraft normalized = conversationWorkingMemoryValidator.validateAndNormalize(draft);
-            return conversationWorkingMemoryRenderer.render(normalized);
+            if (!normalized.getVerifiedFindings().isEmpty()) {
+                new edu.zsc.ai.domain.service.ai.workingmemory.WorkingMemoryEvidenceValidator()
+                        .validate(normalized, loadEvidenceMessages(normalized.getVerifiedFindings().stream()
+                                .map(ConversationWorkingMemoryDraft.VerifiedFinding::getSourceMessageId).toList()));
+            }
+            return normalized;
         } catch (BusinessException e) {
             throw e;
         } catch (RuntimeException e) {
@@ -924,16 +1085,76 @@ public class MemoryServiceImpl extends ServiceImpl<AiMemoryMapper, AiMemory> imp
         return normalized.length() <= 120 ? normalized : normalized.substring(0, 120) + "...";
     }
 
-    private boolean isVisibleToCurrentContext(MemorySearchResult result,
-                                              Long conversationId) {
+    protected List<AiMemory> loadRecallCandidates(List<Long> ids) {
+        return ids.isEmpty() ? List.of() : listByIds(ids);
+    }
+
+    private void applyDataScopeFilter(LambdaQueryWrapper<AiMemory> wrapper, Long conversationId) {
+        var current = RequestContext.snapshot();
+        wrapper.and(data -> {
+            data.eq(AiMemory::getMemoryType, "PREFERENCE");
+            if (conversationId != null && (current == null || current.getConnectionId() == null)) data.or(legacy -> legacy.isNull(AiMemory::getConnectionId)
+                    .eq(AiMemory::getConversationId, conversationId));
+            if (current != null && current.getConnectionId() != null) data.or(bound -> {
+                bound.eq(AiMemory::getConnectionId, current.getConnectionId());
+                bound.and(db -> {
+                    db.isNull(AiMemory::getDatabaseName);
+                    if (current.getCatalog() != null) db.or().eq(AiMemory::getDatabaseName, current.getCatalog());
+                });
+                bound.and(schema -> {
+                    schema.isNull(AiMemory::getSchemaName);
+                    if (current.getSchema() != null) schema.or().eq(AiMemory::getSchemaName, current.getSchema());
+                });
+            });
+        });
+    }
+
+    private boolean isVisibleToCurrentContext(MemorySearchResult result, Long conversationId) {
         String scope = normalizeOrDefault(result.getScope(), DEFAULT_SCOPE);
-        if (MemoryScopeEnum.USER.matches(scope)) {
-            return true;
+        boolean visible = MemoryScopeEnum.USER.matches(scope)
+                || MemoryScopeEnum.CONVERSATION.matches(scope) && conversationId != null
+                && Objects.equals(conversationId, result.getConversationId());
+        return visible && matchesDataScope(result, conversationId);
+    }
+
+    private boolean matchesDataScope(MemorySearchResult memory, Long conversationId) {
+        if ("PREFERENCE".equals(memory.getMemoryType()) && Set.of("LANGUAGE_PREFERENCE", "RESPONSE_FORMAT").contains(memory.getSubType())) return true;
+        if (memory.getConnectionId() == null) {
+            // Legacy unbound database rules must not leak into another conversation/database.
+            return RequestContext.getConnectionId() == null && RequestContext.getCatalog() == null && RequestContext.getSchema() == null
+                    && conversationId != null && Objects.equals(conversationId, memory.getConversationId());
         }
-        if (MemoryScopeEnum.CONVERSATION.matches(scope)) {
-            return conversationId != null && Objects.equals(conversationId, result.getConversationId());
+        return Objects.equals(memory.getConnectionId(), RequestContext.getConnectionId())
+                && (memory.getDatabaseName() == null || Objects.equals(memory.getDatabaseName(), RequestContext.getCatalog()))
+                && (memory.getSchemaName() == null || Objects.equals(memory.getSchemaName(), RequestContext.getSchema()));
+    }
+
+    private void applyDataScope(AiMemory memory, Long connectionId, String database, String schema, boolean clear) {
+        if (clear || "PREFERENCE".equals(memory.getMemoryType())) {
+            memory.setConnectionId(null);
+            memory.setDatabaseName(null);
+            memory.setSchemaName(null);
+            return;
         }
-        return false;
+        BusinessException.assertTrue(connectionId == null || connectionId > 0, "connectionId must be positive");
+        Long previousConnection = memory.getConnectionId();
+        String previousDatabase = memory.getDatabaseName();
+        Long bound = connectionId != null ? connectionId : previousConnection != null
+                ? previousConnection : RequestContext.getConnectionId();
+        boolean changedConnection = !Objects.equals(bound, previousConnection);
+        boolean currentConnection = Objects.equals(bound, RequestContext.getConnectionId());
+        String nextDatabase = database != null ? blankToNull(database) : changedConnection ? null : previousDatabase;
+        if (database == null && nextDatabase == null && currentConnection) nextDatabase = blankToNull(RequestContext.getCatalog());
+        boolean changedDatabase = !Objects.equals(nextDatabase, previousDatabase);
+        String nextSchema = schema != null ? blankToNull(schema) : changedConnection || changedDatabase ? null : memory.getSchemaName();
+        if (schema == null && nextSchema == null && currentConnection && Objects.equals(nextDatabase, blankToNull(RequestContext.getCatalog()))) {
+            nextSchema = blankToNull(RequestContext.getSchema());
+        }
+        memory.setConnectionId(bound);
+        memory.setDatabaseName(nextDatabase);
+        memory.setSchemaName(nextSchema);
+        BusinessException.assertTrue(bound != null || memory.getDatabaseName() == null && memory.getSchemaName() == null,
+                "Database/schema binding requires connectionId");
     }
 
     private boolean shouldUseConversationPromptFallback(String normalizedScope, Long conversationId) {
@@ -1020,6 +1241,7 @@ public class MemoryServiceImpl extends ServiceImpl<AiMemoryMapper, AiMemory> imp
         if (StringUtils.isNotBlank(subType)) {
             wrapper.eq(AiMemory::getSubType, subType);
         }
+        applyDataScopeFilter(wrapper, conversationId);
         return list(wrapper).stream()
                 .map(memory -> toMemorySearchResult(memory, 0.0D))
                 .filter(result -> matchesScope(result, scope))
@@ -1040,6 +1262,7 @@ public class MemoryServiceImpl extends ServiceImpl<AiMemoryMapper, AiMemory> imp
         return queryConversationFallbackMemories(userId, conversationId, memoryType, subType, CONVERSATION_FALLBACK_LIMIT).stream()
                 .limit(CONVERSATION_FALLBACK_LIMIT)
                 .map(memory -> toMemorySearchResult(memory, 0.0D))
+                .filter(result -> isVisibleToCurrentContext(result, conversationId))
                 .toList();
     }
 
@@ -1064,6 +1287,7 @@ public class MemoryServiceImpl extends ServiceImpl<AiMemoryMapper, AiMemory> imp
         if (StringUtils.isNotBlank(subType)) {
             wrapper.eq(AiMemory::getSubType, subType);
         }
+        applyDataScopeFilter(wrapper, conversationId);
         Page<AiMemory> page = new Page<>(1, limit, false);
         return page(page, wrapper).getRecords();
     }

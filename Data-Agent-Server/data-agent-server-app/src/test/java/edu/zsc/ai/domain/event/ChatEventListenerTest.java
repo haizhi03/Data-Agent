@@ -39,12 +39,12 @@ class ChatEventListenerTest {
 
     @Test
     void onChatCompleted_updatesTokensAndPublishesAutoWriteRequest() {
-        ChatCompletedEvent event = new ChatCompletedEvent(this, 88L, 32, 120);
+        ChatCompletedEvent event = new ChatCompletedEvent(this, 88L, 32, 120000, null, 32000);
 
         listener.onChatCompleted(event);
 
         verify(aiMessageService).updateLastAiMessageTokenCount(88L, 32);
-        verify(aiConversationService).updateTokenCount(88L, 120);
+        verify(aiConversationService).updateTokenCount(88L, 32000);
 
         ArgumentCaptor<ConversationMemoryAutoWriteRequestedEvent> captor =
                 ArgumentCaptor.forClass(ConversationMemoryAutoWriteRequestedEvent.class);
@@ -65,5 +65,11 @@ class ChatEventListenerTest {
                 ArgumentCaptor.forClass(ConversationMemoryAutoWriteRequestedEvent.class);
         verify(eventPublisher).publishEvent(captor.capture());
         assertEquals(88L, captor.getValue().getConversationId());
+    }
+
+    @Test
+    void legacyCompletionUsageIsNeverPersistedAsContextSize() {
+        listener.onChatCompleted(new ChatCompletedEvent(this, 88L, 32, 120000));
+        verify(aiConversationService).updateTokenCount(88L, null);
     }
 }

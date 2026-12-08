@@ -60,6 +60,10 @@ export function useMemoryCrudActions({
       const payload = buildMemoryPayload(memoryForm);
       const saved = isEditing
         ? await memoryService.update(selectedMemoryId as number, {
+            clearDataScope: payload.clearDataScope,
+            connectionId: payload.connectionId,
+            databaseName: payload.databaseName,
+            schemaName: payload.schemaName,
             memoryType: payload.memoryType,
             scope: payload.scope,
             subType: payload.subType,

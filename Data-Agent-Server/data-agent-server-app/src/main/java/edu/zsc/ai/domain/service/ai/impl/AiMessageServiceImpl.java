@@ -4,7 +4,6 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import dev.langchain4j.data.message.ChatMessage;
-import dev.langchain4j.data.message.ChatMessageDeserializer;
 import dev.langchain4j.data.message.ChatMessageSerializer;
 import dev.langchain4j.data.message.ChatMessageType;
 import edu.zsc.ai.agent.memory.ChatMemoryCompressor;
@@ -14,11 +13,15 @@ import edu.zsc.ai.common.enums.ai.MessageStatusEnum;
 import edu.zsc.ai.domain.service.agent.ErQueryFocusAttachment;
 import edu.zsc.ai.domain.mapper.ai.AiMessageMapper;
 import edu.zsc.ai.domain.model.entity.ai.StoredChatMessage;
+import edu.zsc.ai.domain.model.entity.ai.StoredChatMessageCodec;
+import edu.zsc.ai.domain.model.entity.ai.StoredChatMessageCodec.CompressionMetadata;
 import edu.zsc.ai.domain.service.ai.AiMessageService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -32,6 +35,22 @@ import java.util.Objects;
 @RequiredArgsConstructor
 public class AiMessageServiceImpl extends ServiceImpl<AiMessageMapper, StoredChatMessage>
         implements AiMessageService {
+
+    private static final Object[] CONVERSATION_LOCKS = new Object[64];
+
+    @Autowired(required = false)
+    private JdbcTemplate jdbcTemplate;
+
+    static {
+        for (int i = 0; i < CONVERSATION_LOCKS.length; i++) {
+            CONVERSATION_LOCKS[i] = new Object();
+        }
+    }
+
+    private static Object conversationLock(Long conversationId) {
+        int hash = Long.hashCode(Objects.requireNonNull(conversationId, "conversationId"));
+        return CONVERSATION_LOCKS[Math.floorMod(hash, CONVERSATION_LOCKS.length)];
+    }
 
     @Override
     public List<StoredChatMessage> getByConversationIdOrderByCreatedAtAsc(Long conversationId) {
@@ -55,18 +74,18 @@ public class AiMessageServiceImpl extends ServiceImpl<AiMessageMapper, StoredCha
 
     @Override
     public List<StoredChatMessage> getActiveMessagesForAutoWrite(Long conversationId) {
-        return getActiveByConversationIdOrderByCreatedAtAsc(conversationId);
+        return getMessagesForAutoWriteAfter(conversationId, null);
     }
 
     @Override
     public List<StoredChatMessage> getMessagesForAutoWriteAfter(Long conversationId, Long lastProcessedMessageId) {
         LambdaQueryWrapper<StoredChatMessage> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(StoredChatMessage::getConversationId, conversationId)
-                .ne(StoredChatMessage::getStatus, MessageStatusEnum.COMPRESSED.getCode())
                 .ne(StoredChatMessage::getStatus, MessageStatusEnum.DELETED.getCode())
-                .gt(StoredChatMessage::getId, lastProcessedMessageId)
-                .orderByAsc(StoredChatMessage::getCreatedAt)
+                .ne(StoredChatMessage::getRole, "SYSTEM")
+                .gt(lastProcessedMessageId != null, StoredChatMessage::getId, lastProcessedMessageId)
                 .orderByAsc(StoredChatMessage::getId);
+        // Compressed originals remain evidence. Summary records cannot replace unseen tool results.
         return list(wrapper);
     }
 
@@ -90,41 +109,71 @@ public class AiMessageServiceImpl extends ServiceImpl<AiMessageMapper, StoredCha
     }
 
     @Override
-    @Transactional
+    @Transactional(rollbackFor = Exception.class)
     public void replaceConversationMessages(Long conversationId, List<ChatMessage> messages) {
-        List<StoredChatMessage> storedAll = getByConversationIdOrderByCreatedAtAsc(conversationId);
-        List<StoredChatMessage> activeStored = storedAll.stream()
-                .filter(message -> !isCompressed(message) && !isDeleted(message))
-                .toList();
-        List<ChatMessage> normalizedIncoming = messages.stream()
-                .map(MemoryUtil::normalizeUserMessage)
-                .toList();
-
-        if (activeStored.isEmpty()) {
-            appendMessages(conversationId, normalizedIncoming, nextBaseTime(storedAll));
-            return;
+        if (jdbcTemplate != null) {
+            jdbcTemplate.queryForObject("SELECT pg_advisory_xact_lock(?::bigint)", Object.class, conversationId);
         }
+        synchronized (conversationLock(conversationId)) {
+            List<StoredChatMessage> storedAll = getByConversationIdOrderByCreatedAtAsc(conversationId);
+            List<StoredChatMessage> activeStored = storedAll.stream()
+                    .filter(message -> !isCompressed(message) && !isDeleted(message))
+                    .toList();
+            List<ChatMessage> normalizedIncoming = messages.stream()
+                    .map(MemoryUtil::normalizeUserMessage)
+                    .toList();
 
-        List<ChatMessage> activeExisting = activeStored.stream()
-                .map(this::deserializeMessage)
-                .filter(Objects::nonNull)
-                .toList();
-
-        if (isCompressionSync(normalizedIncoming)) {
-            if (syncCompressionResult(conversationId, storedAll, activeStored, activeExisting, normalizedIncoming)) {
+            if (activeStored.isEmpty()) {
+                appendMessages(conversationId, normalizedIncoming, nextBaseTime(storedAll));
                 return;
             }
-            log.warn("Compression sync fallback for conversation {}, rebuilding active messages", conversationId);
-        } else {
+
+            List<StoredChatMessage> activeViewStored = toModelView(activeStored);
+            List<ChatMessage> activeExisting = activeViewStored.stream()
+                    .map(this::deserializeMessage)
+                    .toList();
             int commonPrefix = commonPrefixLength(activeExisting, normalizedIncoming);
             if (commonPrefix == activeExisting.size()) {
-                appendMessages(conversationId, normalizedIncoming.subList(commonPrefix, normalizedIncoming.size()), nextBaseTime(storedAll));
+                appendMessages(conversationId, normalizedIncoming.subList(commonPrefix, normalizedIncoming.size()),
+                        nextBaseTime(storedAll));
                 return;
             }
-            log.warn("Active message divergence for conversation {}, rebuilding active messages", conversationId);
-        }
 
-        rebuildActiveMessages(conversationId, storedAll, activeStored, normalizedIncoming);
+            if (isCompressionSync(normalizedIncoming)
+                    && syncCompressionResult(conversationId, storedAll, activeViewStored, activeExisting, normalizedIncoming)) {
+                return;
+            }
+            throw new IllegalStateException("Active message view conflict for conversation " + conversationId);
+        }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void appendConversationMessages(Long conversationId, List<ChatMessage> messages) {
+        if (jdbcTemplate != null) {
+            jdbcTemplate.queryForObject("SELECT pg_advisory_xact_lock(?::bigint)", Object.class, conversationId);
+        }
+        synchronized (conversationLock(conversationId)) {
+            List<StoredChatMessage> storedAll = getByConversationIdOrderByCreatedAtAsc(conversationId);
+            List<StoredChatMessage> activeStored = storedAll.stream()
+                    .filter(message -> !isCompressed(message) && !isDeleted(message))
+                    .toList();
+            List<ChatMessage> normalizedIncoming = messages.stream()
+                    .map(MemoryUtil::normalizeUserMessage)
+                    .toList();
+            if (activeStored.isEmpty()) {
+                appendMessages(conversationId, normalizedIncoming, nextBaseTime(storedAll));
+                return;
+            }
+
+            List<StoredChatMessage> activeViewStored = toModelView(activeStored);
+            List<ChatMessage> activeExisting = activeViewStored.stream()
+                    .map(this::deserializeMessage)
+                    .toList();
+            int appendFrom = findAppendAnchor(storedAll, activeViewStored, activeExisting, normalizedIncoming);
+            appendMessages(conversationId, normalizedIncoming.subList(appendFrom, normalizedIncoming.size()),
+                    nextBaseTime(storedAll));
+        }
     }
 
     @Override
@@ -209,50 +258,51 @@ public class AiMessageServiceImpl extends ServiceImpl<AiMessageMapper, StoredCha
                                           List<StoredChatMessage> activeStored,
                                           List<ChatMessage> activeExisting,
                                           List<ChatMessage> normalizedIncoming) {
-        if (normalizedIncoming.isEmpty()) {
-            return false;
-        }
-
         List<ChatMessage> keptMessages = normalizedIncoming.subList(1, normalizedIncoming.size());
         int suffixStart = findSuffixStart(activeExisting, keptMessages);
-        if (suffixStart < 0) {
+        if (suffixStart <= 0) {
             return false;
         }
 
-        markCompressed(activeStored.subList(0, suffixStart));
-        appendMessages(conversationId, normalizedIncoming.subList(0, 1), nextBaseTime(storedAll));
+        List<StoredChatMessage> covered = activeStored.subList(0, suffixStart);
+        CompressionMetadata metadata = new CompressionMetadata(
+                1,
+                nextSummaryVersion(activeStored),
+                activeStored.get(0).getId(),
+                activeStored.get(activeStored.size() - 1).getId(),
+                covered.get(0).getId(),
+                covered.get(covered.size() - 1).getId(),
+                suffixStart < activeStored.size() ? activeStored.get(suffixStart).getId() : null
+        );
+        markCompressed(covered);
+        appendSummary(conversationId, normalizedIncoming.get(0), metadata, nextBaseTime(storedAll));
         return true;
     }
 
-    private void rebuildActiveMessages(Long conversationId,
-                                       List<StoredChatMessage> storedAll,
-                                       List<StoredChatMessage> activeStored,
-                                       List<ChatMessage> normalizedIncoming) {
-        boolean keptAttachment = activeStored.stream().anyMatch(message -> StringUtils.isNotBlank(message.getAttachment()));
-        List<String> messageData = activeStored.stream()
-                .map(StoredChatMessage::getData)
-                .toList();
-        if (CollectionUtils.isNotEmpty(activeStored)) {
-            removeByIds(activeStored.stream().map(StoredChatMessage::getId).filter(Objects::nonNull).toList());
-        }
-        appendMessages(conversationId, normalizedIncoming, nextBaseTime(storedAll));
-        if (!keptAttachment) {
-            return;
-        }
-        List<StoredChatMessage> restored = getByConversationIdOrderByCreatedAtAsc(conversationId);
-        for (StoredChatMessage message : restored) {
-            int index = messageData.indexOf(message.getData());
-            if (index < 0 || index >= activeStored.size()) {
-                continue;
-            }
-            String attachment = activeStored.get(index).getAttachment();
-            if (StringUtils.isNotBlank(attachment) && StringUtils.isBlank(message.getAttachment())) {
-                updateAttachment(message.getId(), attachment);
-            }
-        }
+    private long nextSummaryVersion(List<StoredChatMessage> activeStored) {
+        return activeStored.stream()
+                .filter(this::isCompressionSummary)
+                .findFirst()
+                .flatMap(message -> StoredChatMessageCodec.readCompressionMetadata(message.getData()))
+                .map(CompressionMetadata::summaryVersion)
+                .orElse(0L) + 1;
     }
 
     private void appendMessages(Long conversationId, List<ChatMessage> messages, LocalDateTime baseTime) {
+        appendMessages(conversationId, messages, baseTime, null);
+    }
+
+    private void appendSummary(Long conversationId,
+                               ChatMessage summary,
+                               CompressionMetadata metadata,
+                               LocalDateTime baseTime) {
+        appendMessages(conversationId, List.of(summary), baseTime, metadata);
+    }
+
+    private void appendMessages(Long conversationId,
+                                List<ChatMessage> messages,
+                                LocalDateTime baseTime,
+                                CompressionMetadata summaryMetadata) {
         if (CollectionUtils.isEmpty(messages)) {
             return;
         }
@@ -260,12 +310,15 @@ public class AiMessageServiceImpl extends ServiceImpl<AiMessageMapper, StoredCha
         List<StoredChatMessage> toSave = new ArrayList<>(messages.size());
         for (int i = 0; i < messages.size(); i++) {
             ChatMessage normalized = messages.get(i);
+            String data = summaryMetadata == null
+                    ? StoredChatMessageCodec.serialize(normalized)
+                    : StoredChatMessageCodec.serializeSummary(normalized, summaryMetadata);
             toSave.add(StoredChatMessage.builder()
                     .conversationId(conversationId)
                     .role(normalized.type().name())
                     .tokenCount(0)
                     .status(resolveStatus(normalized))
-                    .data(ChatMessageSerializer.messageToJson(normalized))
+                    .data(data)
                     .createdAt(baseTime.plusNanos(i * 1000L))
                     .updatedAt(baseTime)
                     .build());
@@ -304,6 +357,29 @@ public class AiMessageServiceImpl extends ServiceImpl<AiMessageMapper, StoredCha
                 .plusNanos(1000L);
     }
 
+    private List<StoredChatMessage> toModelView(List<StoredChatMessage> activeStored) {
+        int summaryIndex = -1;
+        for (int i = 0; i < activeStored.size(); i++) {
+            if (isCompressionSummary(activeStored.get(i))) {
+                if (summaryIndex >= 0) {
+                    throw new IllegalStateException("Multiple active compression summaries found");
+                }
+                summaryIndex = i;
+            }
+        }
+        if (summaryIndex <= 0) {
+            return activeStored;
+        }
+        List<StoredChatMessage> ordered = new ArrayList<>(activeStored.size());
+        ordered.add(activeStored.get(summaryIndex));
+        for (int i = 0; i < activeStored.size(); i++) {
+            if (i != summaryIndex) {
+                ordered.add(activeStored.get(i));
+            }
+        }
+        return ordered;
+    }
+
     private boolean isCompressionSync(List<ChatMessage> normalizedIncoming) {
         return !normalizedIncoming.isEmpty()
                 && ChatMemoryCompressor.isCompactionContextMessage(normalizedIncoming.get(0));
@@ -323,13 +399,59 @@ public class AiMessageServiceImpl extends ServiceImpl<AiMessageMapper, StoredCha
         return Objects.equals(message.getStatus(), MessageStatusEnum.DELETED.getCode());
     }
 
+    private boolean isCompressionSummary(StoredChatMessage message) {
+        return Objects.equals(message.getStatus(), MessageStatusEnum.COMPRESSION_SUMMARY.getCode());
+    }
+
     private ChatMessage deserializeMessage(StoredChatMessage storedMessage) {
-        try {
-            return MemoryUtil.normalizeUserMessage(ChatMessageDeserializer.messageFromJson(storedMessage.getData()));
-        } catch (Exception e) {
-            log.warn("Failed to deserialize stored message {}, skipping", storedMessage.getId(), e);
-            return null;
+        return MemoryUtil.normalizeUserMessage(StoredChatMessageCodec.deserialize(storedMessage.getData()));
+    }
+
+    private int findAppendAnchor(List<StoredChatMessage> storedAll,
+                                 List<StoredChatMessage> activeViewStored,
+                                 List<ChatMessage> activeExisting,
+                                 List<ChatMessage> normalizedIncoming) {
+        int commonPrefix = commonPrefixLength(activeExisting, normalizedIncoming);
+        if (commonPrefix == activeExisting.size()) {
+            return commonPrefix;
         }
+
+        int firstRequired = isCompressionSummary(activeViewStored.get(0)) ? 1 : 0;
+        List<ChatMessage> required = firstRequired >= activeExisting.size()
+                ? storedAll.stream().filter(message -> !isCompressionSummary(message))
+                        .map(this::deserializeMessage).toList()
+                : activeExisting.subList(firstRequired, activeExisting.size());
+        if (required.isEmpty()) {
+            throw new IllegalStateException("Unable to locate append anchor in framework history");
+        }
+
+        ChatMessage lastRequired = required.get(required.size() - 1);
+        int candidates = 0;
+        for (ChatMessage message : normalizedIncoming) {
+            if (messagesEqual(lastRequired, message)) {
+                candidates++;
+            }
+        }
+        if (candidates != 1) {
+            throw new IllegalStateException("Ambiguous append anchor in framework history");
+        }
+
+        int appendFrom = -1;
+        int incomingIndex = normalizedIncoming.size() - 1;
+        for (int existingIndex = required.size() - 1; existingIndex >= 0; existingIndex--) {
+            while (incomingIndex >= 0
+                    && !messagesEqual(required.get(existingIndex), normalizedIncoming.get(incomingIndex))) {
+                incomingIndex--;
+            }
+            if (incomingIndex < 0) {
+                throw new IllegalStateException("Unable to locate append anchor in framework history");
+            }
+            if (existingIndex == required.size() - 1) {
+                appendFrom = incomingIndex + 1;
+            }
+            incomingIndex--;
+        }
+        return appendFrom;
     }
 
     private int commonPrefixLength(List<ChatMessage> existing, List<ChatMessage> incoming) {

@@ -209,6 +209,139 @@ class MemoryServiceImplTest {
     }
 
     @Test
+    void mutateAgentMemory_conversationWorkingMemoryRejectsStaleBackgroundVersion() {
+        MemoryWriteResult created = service.mutateAgentMemory(MemoryMutationRequest.builder()
+                .operation(MemoryOperationEnum.CREATE.getCode())
+                .scope("conversation")
+                .memoryType("workflow_constraint")
+                .subType("conversation_working_memory")
+                .content(validConversationWorkingMemoryDraft("ACTIVE", "20"))
+                .build());
+
+        assertThrows(BusinessException.class, () -> service.mutateAgentMemory(MemoryMutationRequest.builder()
+                .operation(MemoryOperationEnum.CREATE.getCode())
+                .scope("conversation")
+                .memoryType("workflow_constraint")
+                .subType("conversation_working_memory")
+                .content(validConversationWorkingMemoryDraft("DONE", "21"))
+                .expectedWorkingMemoryUpdatedAt("2026-01-01T00:00:00")
+                .build()));
+
+        assertTrue(service.getConversationWorkingMemory(42L, 7L).getContent().contains("精确值：20"));
+        assertEquals(created.getMemory().getId(), service.getConversationWorkingMemory(42L, 7L).getId());
+    }
+
+    @Test
+    void mutateAgentMemory_workingMemoryUsesSharedConversationLock() {
+        org.springframework.jdbc.core.JdbcTemplate jdbcTemplate = mock(org.springframework.jdbc.core.JdbcTemplate.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "jdbcTemplate", jdbcTemplate);
+
+        service.mutateAgentMemory(MemoryMutationRequest.builder()
+                .operation(MemoryOperationEnum.CREATE.getCode())
+                .scope("conversation")
+                .memoryType("workflow_constraint")
+                .subType("conversation_working_memory")
+                .content(validConversationWorkingMemoryDraft("ACTIVE", "20"))
+                .build());
+
+        verify(jdbcTemplate).queryForObject("SELECT pg_advisory_xact_lock(?::bigint)", Object.class, 7L);
+    }
+
+    @Test
+    void mutateAgentMemory_rejectsDraftWhenNewSourceMessageArrived() {
+        var jdbc = mock(org.springframework.jdbc.core.JdbcTemplate.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "jdbcTemplate", jdbc);
+        when(jdbc.queryForList(anyString(), org.mockito.ArgumentMatchers.eq(Long.class),
+                org.mockito.ArgumentMatchers.eq(7L), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                .thenReturn(List.of(12L));
+        assertThrows(BusinessException.class, () -> service.mutateAgentMemory(MemoryMutationRequest.builder()
+                .operation("CREATE").scope("CONVERSATION").memoryType("WORKFLOW_CONSTRAINT")
+                .subType("CONVERSATION_WORKING_MEMORY").content(validConversationWorkingMemoryDraft("ACTIVE", "20"))
+                .expectedProcessedMessageId(11L).build()));
+        assertEquals(0, service.memoryStoreSize());
+        verify(service.embeddingModel, never()).embed(anyString());
+    }
+
+    @Test
+    void mutateAgentMemory_savesCurrentSourceWithoutRemoteEmbedding() {
+        var jdbc = mock(org.springframework.jdbc.core.JdbcTemplate.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "jdbcTemplate", jdbc);
+        when(jdbc.queryForList(anyString(), org.mockito.ArgumentMatchers.eq(Long.class),
+                org.mockito.ArgumentMatchers.eq(7L), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                .thenReturn(List.of(11L));
+        service.mutateAgentMemory(MemoryMutationRequest.builder()
+                .operation("CREATE").scope("CONVERSATION").memoryType("WORKFLOW_CONSTRAINT")
+                .subType("CONVERSATION_WORKING_MEMORY").content(validConversationWorkingMemoryDraft("ACTIVE", "20"))
+                .expectedProcessedMessageId(11L).build());
+        assertEquals(1, service.memoryStoreSize());
+        verify(service.embeddingModel, never()).embed(anyString());
+        verify(embeddingStore, never()).addAll(anyList(), anyList(), anyList());
+    }
+
+    @Test
+    void manualWorkingMemoryWriteUsesSameConversationLock() {
+        org.springframework.jdbc.core.JdbcTemplate jdbcTemplate = mock(org.springframework.jdbc.core.JdbcTemplate.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "jdbcTemplate", jdbcTemplate);
+        edu.zsc.ai.domain.model.dto.request.ai.MemoryCreateRequest request =
+                new edu.zsc.ai.domain.model.dto.request.ai.MemoryCreateRequest();
+        request.setConversationId(7L);
+        request.setScope("conversation");
+        request.setMemoryType("workflow_constraint");
+        request.setSubType("conversation_working_memory");
+        request.setContent(validConversationWorkingMemoryDraft("ACTIVE", "20"));
+
+        service.createManualMemory(request);
+
+        verify(jdbcTemplate).queryForObject("SELECT pg_advisory_xact_lock(?::bigint)", Object.class, 7L);
+    }
+
+    @Test
+    void mutateAgentMemory_conversationWorkingMemoryUpdateRejectsStaleBackgroundVersion() {
+        MemoryWriteResult created = service.mutateAgentMemory(MemoryMutationRequest.builder()
+                .operation(MemoryOperationEnum.CREATE.getCode())
+                .scope("conversation")
+                .memoryType("workflow_constraint")
+                .subType("conversation_working_memory")
+                .content(validConversationWorkingMemoryDraft("ACTIVE", "20"))
+                .build());
+
+        assertThrows(BusinessException.class, () -> service.mutateAgentMemory(MemoryMutationRequest.builder()
+                .operation(MemoryOperationEnum.UPDATE.getCode())
+                .memoryId(created.getMemory().getId())
+                .scope("conversation")
+                .memoryType("workflow_constraint")
+                .subType("conversation_working_memory")
+                .content(validConversationWorkingMemoryDraft("DONE", "21"))
+                .expectedWorkingMemoryUpdatedAt("2026-01-01T00:00:00")
+                .build()));
+
+        assertTrue(service.getConversationWorkingMemory(42L, 7L).getContent().contains("精确值：20"));
+    }
+
+    @Test
+    void mutateAgentMemory_conversationWorkingMemoryRejectsCreateWhenSnapshotWasAbsent() {
+        MemoryWriteResult created = service.mutateAgentMemory(MemoryMutationRequest.builder()
+                .operation(MemoryOperationEnum.CREATE.getCode())
+                .scope("conversation")
+                .memoryType("workflow_constraint")
+                .subType("conversation_working_memory")
+                .content(validConversationWorkingMemoryDraft("ACTIVE", "20"))
+                .build());
+
+        assertThrows(BusinessException.class, () -> service.mutateAgentMemory(MemoryMutationRequest.builder()
+                .operation(MemoryOperationEnum.CREATE.getCode())
+                .scope("conversation")
+                .memoryType("workflow_constraint")
+                .subType("conversation_working_memory")
+                .content(validConversationWorkingMemoryDraft("DONE", "21"))
+                .expectedWorkingMemoryAbsent(true)
+                .build()));
+
+        assertTrue(service.getConversationWorkingMemory(42L, 7L).getContent().contains("精确值：20"));
+        assertEquals(created.getMemory().getId(), service.getConversationWorkingMemory(42L, 7L).getId());
+    }
+
+    @Test
     void mutateAgentMemory_conversationWorkingMemoryRejectsInvalidPriority() {
         BusinessException exception = assertThrows(BusinessException.class, () -> service.mutateAgentMemory(
                 MemoryMutationRequest.builder()
@@ -279,7 +412,7 @@ class MemoryServiceImplTest {
                                       "finding": "总用户数",
                                       "exactValue": "20",
                                       "scopeRef": "test3.enterprise_gateway_dev.chat2db_user",
-                                      "verifiedFrom": "SQL_RESULT"
+                                      "verifiedFrom": "SQL_RESULT", "sourceMessageId": 2, "toolResultId": "sql-1"
                                     }
                                   ],
                                   "decisionPriorities": [
@@ -336,7 +469,7 @@ class MemoryServiceImplTest {
                             {"priority": "P0", "fact": "用户确认当前数据库正确", "scopeRef": "test3.enterprise_gateway_dev", "confirmedByUser": "就是这个数据库"}
                           ],
                           "verifiedFindings": [
-                            {"priority": "P0", "finding": "总用户数", "exactValue": "20", "scopeRef": "test3.enterprise_gateway_dev.chat2db_user", "verifiedFrom": "SQL_RESULT"}
+                            {"priority": "P0", "finding": "总用户数", "exactValue": "20", "scopeRef": "test3.enterprise_gateway_dev.chat2db_user", "verifiedFrom": "SQL_RESULT", "sourceMessageId": 2, "toolResultId": "sql-1"}
                           ],
                           "decisionPriorities": [
                             {"priority": "P0", "rule": "除非用户更改，否则保持当前作用域", "appliesWhen": "继续分析"}
@@ -1000,6 +1133,84 @@ class MemoryServiceImplTest {
         assertEquals(5, results.get(0).getAccessCount());
     }
 
+    @Test
+    void databaseRulesAreFilteredByConnectionDatabaseAndSchemaWhilePreferencesStayGlobal() {
+        AiMemory a = scopedRule(7L, "db_a", "public", "口径 A");
+        AiMemory b = scopedRule(7L, "db_b", "public", "口径 B");
+        AiMemory otherSchema = scopedRule(7L, "db_b", "private", "私有 schema");
+        scopedRule(8L, "db_b", "public", "其他连接");
+        var preference = service.createManualMemory(buildCreateRequest());
+        RequestContext.set(RequestContextInfo.builder().userId(42L).conversationId(9L)
+                .connectionId(7L).catalog("db_b").schema("public").build());
+        var result = service.recallAccessibleMemories(new MemoryRecallQuery("browse", "scope", "USER", 9L,
+                null, null, null, 0D, MemoryRecallMode.TOOL, MemoryRecallQueryStrategy.BROWSE, 0));
+        assertEquals(java.util.Set.of(b.getId(), preference.getId()), result.stream().map(MemorySearchResult::getId).collect(java.util.stream.Collectors.toSet()));
+        assertThrows(BusinessException.class, () -> service.getMemoryForCurrentDataScope(a.getId()));
+        assertThrows(BusinessException.class, () -> service.getMemoryForCurrentDataScope(otherSchema.getId()));
+        assertEquals(b.getId(), service.getMemoryForCurrentDataScope(b.getId()).getId());
+        assertEquals(preference.getId(), service.getMemoryForCurrentDataScope(preference.getId()).getId());
+    }
+
+    @Test
+    void staleVectorMetadataCannotOverrideTheAuthoritativeDatabaseBinding() {
+        var wrong = scopedRule(7L, "db_a", "public", "错误口径");
+        var correct = scopedRule(7L, "db_b", "public", "正确口径");
+        RequestContext.set(RequestContextInfo.builder().userId(42L).conversationId(9L)
+                .connectionId(7L).catalog("db_b").schema("public").build());
+        @SuppressWarnings("unchecked")
+        dev.langchain4j.store.embedding.EmbeddingMatch<TextSegment> m1 = mock(dev.langchain4j.store.embedding.EmbeddingMatch.class);
+        @SuppressWarnings("unchecked")
+        dev.langchain4j.store.embedding.EmbeddingMatch<TextSegment> m2 = mock(dev.langchain4j.store.embedding.EmbeddingMatch.class);
+        when(m1.embedded()).thenReturn(TextSegment.from("伪造的旧内容", new dev.langchain4j.data.document.Metadata().put(edu.zsc.ai.common.constant.MemoryMetadataConstant.MEMORY_ID, wrong.getId())));
+        when(m2.embedded()).thenReturn(TextSegment.from("旧内容", new dev.langchain4j.data.document.Metadata().put(edu.zsc.ai.common.constant.MemoryMetadataConstant.MEMORY_ID, correct.getId())));
+        when(m1.score()).thenReturn(0.99); when(m2.score()).thenReturn(0.9);
+        @SuppressWarnings("unchecked")
+        EmbeddingSearchResult<TextSegment> matches = mock(EmbeddingSearchResult.class);
+        when(matches.matches()).thenReturn(List.of(m1, m2)); when(embeddingStore.search(any())).thenReturn(matches);
+        var result = service.recallAccessibleMemories(new MemoryRecallQuery("semantic", "scope", "USER", 9L,
+                "player", null, null, 0D, MemoryRecallMode.PROMPT, MemoryRecallQueryStrategy.SEMANTIC, 0));
+        assertEquals(List.of(correct.getId()), result.stream().map(MemorySearchResult::getId).toList());
+        assertEquals("正确口径", result.get(0).getContent());
+    }
+
+    @Test
+    void unboundLegacyRuleCannotCrossConversation() {
+        var request = new MemoryCreateRequest();
+        request.setConversationId(7L); request.setMemoryType("BUSINESS_RULE"); request.setSubType("DOMAIN_RULE");
+        request.setScope("USER"); request.setContent("旧口径");
+        var legacy = service.createManualMemory(request);
+        RequestContext.set(RequestContextInfo.builder().userId(42L).conversationId(9L).connectionId(7L).catalog("db_b").build());
+        assertThrows(BusinessException.class, () -> service.getMemoryForCurrentDataScope(legacy.getId()));
+        RequestContext.set(RequestContextInfo.builder().userId(42L).conversationId(7L).connectionId(8L).catalog("db_b").build());
+        assertThrows(BusinessException.class, () -> service.getMemoryForCurrentDataScope(legacy.getId()));
+    }
+
+    @Test
+    void promptRecallEmbedsOnceAcrossBothScopesAndDoesNotCacheAcrossRequests() {
+        @SuppressWarnings("unchecked")
+        EmbeddingSearchResult<TextSegment> matches = mock(EmbeddingSearchResult.class);
+        when(matches.matches()).thenReturn(List.of()); when(embeddingStore.search(any())).thenReturn(matches);
+        var planner = new edu.zsc.ai.domain.service.ai.recall.MemoryRecallQueryPlanner(new edu.zsc.ai.domain.service.ai.recall.MemoryRecallPlanningRules());
+        var chain = new edu.zsc.ai.domain.service.ai.recall.MemoryRecallHandlerChain(List.of(
+                new edu.zsc.ai.domain.service.ai.recall.ConversationMemoryRecallHandler(service),
+                new edu.zsc.ai.domain.service.ai.recall.UserMemoryRecallHandler(service)));
+        var manager = new edu.zsc.ai.domain.service.ai.recall.MemoryRecallManager(planner, chain,
+                new edu.zsc.ai.domain.service.ai.recall.MemoryRecallPostProcessor());
+        var query = edu.zsc.ai.domain.service.ai.recall.MemoryRecallContext.builder().conversationId(7L).queryText("player").build();
+        manager.recall(query);
+        verify(service.embeddingModel).embed("player");
+        manager.recall(query);
+        org.mockito.Mockito.verify(service.embeddingModel, org.mockito.Mockito.times(2)).embed("player");
+    }
+
+    private AiMemory scopedRule(Long connection, String database, String schema, String content) {
+        MemoryCreateRequest request = new MemoryCreateRequest();
+        request.setConversationId(7L); request.setMemoryType("BUSINESS_RULE"); request.setSubType("DOMAIN_RULE");
+        request.setScope("USER"); request.setContent(content);
+        request.setConnectionId(connection); request.setDatabaseName(database); request.setSchemaName(schema);
+        return service.createManualMemory(request);
+    }
+
     private MemoryCreateRequest buildCreateRequest() {
         MemoryCreateRequest request = new MemoryCreateRequest();
         request.setConversationId(7L);
@@ -1048,7 +1259,7 @@ class MemoryServiceImplTest {
                       "finding": "总用户数",
                       "exactValue": "%s",
                       "scopeRef": "test3.enterprise_gateway_dev.chat2db_user",
-                      "verifiedFrom": "SQL_RESULT"
+                      "verifiedFrom": "SQL_RESULT", "sourceMessageId": 2, "toolResultId": "sql-1"
                     }
                   ],
                   "decisionPriorities": [
@@ -1138,6 +1349,26 @@ class MemoryServiceImplTest {
         @Override
         public boolean removeById(Serializable id) {
             return store.removeIf(memory -> memory.getId().equals(id));
+        }
+
+        @Override
+        public List<edu.zsc.ai.domain.model.entity.ai.StoredChatMessage> loadEvidenceMessages(List<Long> ids) {
+            var call = dev.langchain4j.agent.tool.ToolExecutionRequest.builder().id("sql-1").name("executeSelectSql")
+                    .arguments("{\"connectionId\":1,\"databaseName\":\"test\",\"sqls\":[\"select count(*) from users\"]}").build();
+            return List.of(
+                    edu.zsc.ai.domain.model.entity.ai.StoredChatMessage.builder().id(1L).role("AI")
+                            .data(edu.zsc.ai.domain.model.entity.ai.StoredChatMessageCodec.serialize(dev.langchain4j.data.message.AiMessage.from(call)))
+                            .createdAt(LocalDateTime.of(2026, 11, 13, 10, 0)).build(),
+                    edu.zsc.ai.domain.model.entity.ai.StoredChatMessage.builder().id(2L).role("TOOL_EXECUTION_RESULT")
+                            .data(edu.zsc.ai.domain.model.entity.ai.StoredChatMessageCodec.serialize(
+                                    dev.langchain4j.data.message.ToolExecutionResultMessage.from("sql-1", "executeSelectSql",
+                                            "{\"success\":true,\"rows\":[[20],[21]]}")))
+                            .createdAt(LocalDateTime.of(2026, 11, 13, 10, 0)).build());
+        }
+
+        @Override
+        protected List<AiMemory> loadRecallCandidates(List<Long> ids) {
+            return store.stream().filter(memory -> ids.contains(memory.getId())).toList();
         }
 
         @Override

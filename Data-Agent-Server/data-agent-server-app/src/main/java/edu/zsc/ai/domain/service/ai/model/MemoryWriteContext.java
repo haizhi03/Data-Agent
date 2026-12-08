@@ -12,8 +12,18 @@ public record MemoryWriteContext(
         List<StoredChatMessage> newMessages,
         List<MemorySummary> existingMemories,
         boolean memoriesTruncated,
-        int totalEnabledCount
+        int totalEnabledCount,
+        Long processedUpTo,
+        LocalDateTime workingMemorySnapshotVersion,
+        MemoryBatchCommit batchCommit
 ) {
+
+    public MemoryWriteContext(List<StoredChatMessage> newMessages, List<MemorySummary> existingMemories,
+                              boolean memoriesTruncated, int totalEnabledCount, Long processedUpTo,
+                              LocalDateTime workingMemorySnapshotVersion) {
+        this(newMessages, existingMemories, memoriesTruncated, totalEnabledCount, processedUpTo,
+                workingMemorySnapshotVersion, null);
+    }
 
     public boolean isEmpty() {
         return newMessages == null || newMessages.isEmpty();

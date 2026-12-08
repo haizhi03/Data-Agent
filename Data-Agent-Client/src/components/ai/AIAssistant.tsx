@@ -201,8 +201,9 @@ export function AIAssistant({ onClosePanel, historyAsLeftSidebar = false }: AIAs
 
   const setModel = useCallback((value: string) => {
     setModelState(value);
+    if (value !== model) setConversationTokenCount(activeConversationId, null);
     setActivePrefs({ agent, model: value, thinkingMode });
-  }, [agent, thinkingMode, setActivePrefs]);
+  }, [agent, model, thinkingMode, activeConversationId, setConversationTokenCount, setActivePrefs]);
 
   const setThinkingMode = useCallback((value: ThinkingMode) => {
     setThinkingModeState(value);

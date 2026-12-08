@@ -17,6 +17,9 @@ export interface FilterFormState {
 
 export interface MemoryFormState {
   conversationId: string;
+  connectionId: string;
+  databaseName: string;
+  schemaName: string;
   memoryType: MemoryType;
   subType: MemorySubType | '';
   scope: MemoryScope;

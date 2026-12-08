@@ -3,8 +3,11 @@ package edu.zsc.ai.config.ai;
 import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.StreamingChatModel;
+import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.service.AiServices;
 import edu.zsc.ai.agent.annotation.AgentTool;
+import edu.zsc.ai.agent.memory.context.ContextBudget;
+import edu.zsc.ai.agent.memory.context.RequestContextPreparer;
 import edu.zsc.ai.agent.subagent.SubAgentMemoryFactory;
 import edu.zsc.ai.agent.subagent.explorer.ExplorerAgentService;
 import edu.zsc.ai.agent.subagent.memorywriter.MemoryWriterAgentService;
@@ -15,6 +18,7 @@ import edu.zsc.ai.common.enums.ai.AgentTypeEnum;
 import edu.zsc.ai.common.enums.ai.PromptEnum;
 import edu.zsc.ai.config.ai.model.ModelPurpose;
 import edu.zsc.ai.config.ai.model.ModelRuntime;
+import edu.zsc.ai.context.AgentRequestContext;
 import edu.zsc.ai.domain.service.agent.systemprompt.SystemPromptAssemblyContext;
 import edu.zsc.ai.domain.service.agent.systemprompt.SystemPromptManager;
 import java.util.ArrayList;
@@ -46,6 +50,8 @@ public class SubAgentFactory {
     private final AgentSkillConfig agentSkillConfig;
     private final SystemPromptManager systemPromptManager;
     private final ModelRuntime modelRuntime;
+    private final RequestContextPreparer requestContextPreparer;
+    private final AiModelCatalog aiModelCatalog;
 
     /**
      * Build an Explorer SubAgent using AiServices.builder().
@@ -70,6 +76,7 @@ public class SubAgentFactory {
                 .streamingChatModel(model)
                 .systemMessage(systemPrompt)
                 .chatMemory(memory)
+                .chatRequestTransformer((request, memoryId) -> prepareRequest(request, ModelPurpose.EXPLORER, modelName))
                 .tools(toolBundle.executors(), toolBundle.immediateReturnToolNames())
                 .build();
     }
@@ -97,6 +104,7 @@ public class SubAgentFactory {
                 .streamingChatModel(model)
                 .systemMessage(systemPrompt)
                 .chatMemory(memory)
+                .chatRequestTransformer((request, memoryId) -> prepareRequest(request, ModelPurpose.PLANNER, modelName))
                 .tools(toolBundle.executors(), toolBundle.immediateReturnToolNames())
                 .build();
     }
@@ -120,8 +128,17 @@ public class SubAgentFactory {
                 .chatModel(model)
                 .systemMessage(systemPrompt)
                 .chatMemory(memory)
+                .chatRequestTransformer((request, memoryId) -> prepareRequest(request, ModelPurpose.MEMORY_WRITER, modelName))
                 .tools(toolBundle.executors(), toolBundle.immediateReturnToolNames())
                 .build();
+    }
+
+    private ChatRequest prepareRequest(ChatRequest request, ModelPurpose purpose, String modelName) {
+        var context = AgentRequestContext.snapshot();
+        ContextBudget budget = modelRuntime.enabled() && context != null && context.getModelRunSnapshot() != null
+                ? ContextBudget.forModel(context.getModelRunSnapshot().model(purpose))
+                : ContextBudget.forLegacyModel(aiModelCatalog.resolve(modelName).getMaxContextTokens());
+        return requestContextPreparer.prepare(request, budget);
     }
 
     private String renderSystemPrompt(PromptEnum promptEnum,

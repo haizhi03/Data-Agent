@@ -132,7 +132,9 @@ public class ConversationWorkingMemoryValidator {
         assertHasText(item.getFinding(), "verifiedFindings.finding is required");
         assertHasText(item.getExactValue(), "verifiedFindings.exactValue is required");
         assertHasText(item.getScopeRef(), "verifiedFindings.scopeRef is required");
-        assertAllowed(normalizeEnum(item.getVerifiedFrom()), VERIFIED_FROM, "verifiedFindings.verifiedFrom");
+        item.setVerifiedFrom(normalizeEnum(item.getVerifiedFrom()));
+        assertAllowed(item.getVerifiedFrom(), VERIFIED_FROM, "verifiedFindings.verifiedFrom");
+        BusinessException.assertNotNull(item.getSourceMessageId(), "verifiedFindings.sourceMessageId is required");
         FORBIDDEN_EXACT_VALUE_TOKENS.stream()
                 .filter(token -> StringUtils.contains(item.getExactValue(), token))
                 .findFirst()

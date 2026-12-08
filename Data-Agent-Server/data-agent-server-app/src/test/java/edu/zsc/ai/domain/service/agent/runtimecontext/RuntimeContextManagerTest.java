@@ -84,7 +84,7 @@ class RuntimeContextManagerTest {
         assertTrue(rendered.contains("<系统上下文 purpose=\"运行时环境\""));
         assertTrue(rendered.contains("今天：2026-03-31"));
         assertTrue(rendered.contains("时区：Asia/Shanghai"));
-        assertTrue(rendered.contains("<当前会话记忆 purpose=\"当前任务工作记忆\""));
+        assertTrue(rendered.contains("<当前会话记忆 purpose=\"派生任务背景；当前用户纠正优先\""));
         assertTrue(rendered.contains("Implement the background memory writer"));
 
         assertTrue(rendered.contains("<范围提示 purpose=\"查询范围提示\""));
@@ -93,7 +93,7 @@ class RuntimeContextManagerTest {
         assertTrue(rendered.contains("<回答偏好 purpose=\"最终回答偏好\""));
         assertTrue(rendered.contains("Use concise explanations with SQL examples."));
 
-        assertTrue(rendered.contains("<持久事实 purpose=\"已验证背景事实\""));
+        assertTrue(rendered.contains("<持久事实 purpose=\"经范围过滤的历史参考；当前有效性需核验\""));
         assertTrue(rendered.contains("Always confirm write SQL against production-like databases."));
 
         assertTrue(rendered.contains("<显式引用 purpose=\"用户显式引用对象\""));

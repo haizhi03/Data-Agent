@@ -23,15 +23,13 @@
 
 ## 二次压缩语义
 
-历史里可能已经包含 compaction context 或 previous summary。它们代表更早历史的压缩结果，不是用户的新请求。
+输入可能包含 compaction context 或 previous summary。它们代表更早历史的压缩结果，不是用户的新请求。
 
-- 如果历史里已有 compaction context 或 previous summary，必须在输出中分成三块：
-  - `## Previously compacted context`：继承仍然影响当前任务的旧摘要事实、约束、SQL、确认和阻塞。
-  - `## Newly compacted context`：本次新增历史里产生的新事实、新 SQL、新确认、新阻塞和被修正的状态。
-  - `## Current handoff`：合并后的当前可执行交接状态。
+- 必须输出一份合并后的最新摘要，只保留一个 `## Current handoff`，不要拼接多份摘要。
+- 综合上一份有效摘要与本次新增已闭合历史，继承仍有效的目标、约束、SQL、确认、证据引用和阻塞。
 - 不要把旧摘要当成新的用户目标。
-- 如果新历史修正了旧摘要，只保留最终状态，并在 `Newly compacted context` 写明简短纠正。
-- 如果没有已有 compaction context 或 previous summary，可以省略前两块，只输出 `## Current handoff`。
+- 如果新历史修正了旧摘要，只保留最终状态；必要时在当前交接中写一条简短纠正。
+- 对重复事实去重，淘汰已被纠正或不再影响当前任务的旧状态。
 
 ## Data-Agent 交接结构
 
@@ -106,34 +104,10 @@
 
 输出结构化 Markdown 摘要，并包在 `<summary>` 内。使用条目，不写长段落。
 
-没有已有 compaction context 或 previous summary 时：
+无论是否有上一份摘要，都只输出以下同一份合并后的结构：
 
 ```
 <summary>
-## Current handoff
-- 任务：[最新用户目标]
-- 阶段：[发现|规划|执行|确认|回答]
-- 范围：[connectionId, catalog, schema；未知项写未知]
-- 已验证事实：[事实；没有写无]
-- 可复用 SQL：
-  - [已验证|草稿|失败] `[精确 SQL]` -> [结果或状态]
-- 用户确认：[用户确认内容；没有写无]
-- 写操作状态：[不需要|需要确认|已确认待执行|已执行|失败]
-- 阻塞：[当前未解决阻塞，或无]
-- 下一步：[下一轮主代理应做什么]
-</summary>
-```
-
-已有 compaction context 或 previous summary 时：
-
-```
-<summary>
-## Previously compacted context
-- [仍然影响当前任务的旧摘要事实、约束、SQL、确认或阻塞]
-
-## Newly compacted context
-- [本次新增历史产生的新事实、SQL、确认、阻塞或纠正]
-
 ## Current handoff
 - 任务：[最新用户目标]
 - 阶段：[发现|规划|执行|确认|回答]
@@ -160,7 +134,11 @@
 - 写操作确认状态必须保留，不能把等待确认写成已执行。
 - 已有 compaction context / previous summary 被当作旧上下文继承，不被当作用户新请求。
 
-## 对话历史
+## 上一份有效摘要
+
+%s
+
+## 本次新增已闭合历史
 
 %s
 

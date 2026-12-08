@@ -85,6 +85,7 @@ public class ModelClientRegistry {
                         if (!terminal.compareAndSet(false, true)) return;
                         response = ProtocolHistory.capture(response, config);
                         try {
+                            response = ProtocolHistory.capture(response,config);
                             validateResponse(response, request);
                             resolver.reauthorize(config);
                             run.ensureActive();

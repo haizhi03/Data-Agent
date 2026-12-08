@@ -1,0 +1,18 @@
+{
+  "code": 200,
+  "message": "ok",
+  "data": {
+    "contractVersion": 1,
+    "mode": "LOCAL",
+    "runtimeInstanceId": "00000000-0000-4000-8000-000000000001",
+    "accountLoginEnabled": false,
+    "organizationEnabled": false,
+    "chatHistoryPersistenceEnabled": false,
+    "features": {
+      "databaseWorkbench": { "state": "READY", "reasonCode": null },
+      "aiAssistant": { "state": "UNCONFIGURED", "reasonCode": "MODEL_NOT_CONFIGURED" },
+      "knowledgeMemory": { "state": "NOT_IMPLEMENTED", "reasonCode": "FEATURE_NOT_IMPLEMENTED" },
+      "skills": { "state": "NOT_IMPLEMENTED", "reasonCode": "FEATURE_NOT_IMPLEMENTED" }
+    }
+  }
+}
