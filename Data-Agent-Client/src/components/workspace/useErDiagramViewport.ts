@@ -4,7 +4,7 @@ import type { ErTableNodeType } from './ErDiagramNode';
 import {
   CARD_WIDTH,
   ER_MIN_ZOOM,
-  cardHeight,
+  columnDisplayHeight,
   layoutBounds,
   minZoomForCanvas,
   panExtentForDiagram,
@@ -39,7 +39,7 @@ export function useErDiagramViewport(
       x: node.position.x,
       y: node.position.y,
       width: node.measured?.width || node.width || CARD_WIDTH,
-      height: node.measured?.height || node.height || cardHeight(node.data.table.columns.length, node.data.expanded),
+      height: node.height ?? columnDisplayHeight(node.data.columnDisplay, node.data.expanded),
     })));
     const viewport = viewportForDiagram(bounds, pane.clientWidth, pane.clientHeight);
     if (!viewport) return Promise.resolve(false);
@@ -101,7 +101,7 @@ export function useErDiagramViewport(
       x: node.position.x,
       y: node.position.y,
       width: node.measured?.width || node.width || CARD_WIDTH,
-      height: node.measured?.height || node.height || cardHeight(node.data.table.columns.length, node.data.expanded),
+      height: node.height ?? columnDisplayHeight(node.data.columnDisplay, node.data.expanded),
     })));
   }, [nodes]);
   const translateExtent = useMemo(() => (
