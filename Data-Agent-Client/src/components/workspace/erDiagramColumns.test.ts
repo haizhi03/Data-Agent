@@ -103,6 +103,33 @@ describe('ER diagram column modes', () => {
     expect(visibleColumns(target.columns, linked, new Set(), tableId(users), true).map(({ name }) => name)).not.toContain('name');
   });
 
+  it('keeps stacked cards separate when several grow in the same mode change', () => {
+    const tables = ['first', 'second', 'third'].map((name) => table(name, ['id', 'a', 'b', 'c', 'd']));
+    const compact = new Map(tables.map((model) => [
+      tableId(model), resolveVisibleColumns(model, 'compact', new Set(), new Set()),
+    ]));
+    const full = new Map(tables.map((model) => [tableId(model), resolveVisibleColumns(model, 'all', new Set())]));
+    const height = cardHeight(1, false, 4);
+    const points = tables.map((model, index) => ({
+      id: toNodeId(tableId(model)), x: 0, y: index * (height + 2), width: 260, height,
+    }));
+    const nodes = toFlowNodes(tables, points, [], new Set([points[1].id]), compact);
+    const shifted = applyColumnDisplays(nodes, full);
+
+    expect(shifted[0].position).toEqual(nodes[0].position);
+    for (let index = 1; index < shifted.length; index += 1) {
+      expect(shifted[index].position.y).toBeGreaterThanOrEqual(
+        shifted[index - 1].position.y + shifted[index - 1].height!,
+      );
+    }
+    expect(shifted[1].selected).toBe(true);
+    expect(shifted.every((node) => node.position.x === 0)).toBe(true);
+    expect(applyColumnDisplays(shifted, full)).toBe(shifted);
+
+    const shrunk = applyColumnDisplays(shifted, compact);
+    expect(shrunk.map(({ position }) => position)).toEqual(shifted.map(({ position }) => position));
+  });
+
   it('lays out compact heights and applies mode changes locally without losing node state', async () => {
     const orders = table('orders', ['id', 'account_id', 'tenant_id', 'notes', 'status']);
     const users = table('users', ['code', 'tenant', 'name'], 'accounts');

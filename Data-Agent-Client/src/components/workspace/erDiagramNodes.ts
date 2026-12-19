@@ -53,11 +53,12 @@ export function applyColumnDisplays(nodes: ErTableNodeType[], displays: Readonly
   });
   if (changes.size === 0) return nodes;
 
+  const previousHeights = new Map([...changes].map(([id, change]) => [id, change.previousHeight]));
   // Keep the canvas in place; only growing cards with a new collision shift neighbours.
   for (const card of [...cards].sort((a, b) => a.y - b.y)) {
     const previousHeight = changes.get(card.id)?.previousHeight;
     if (previousHeight !== undefined && card.height > previousHeight) {
-      cards = shiftOverlappingCardsForResize(cards, card.id, previousHeight);
+      cards = shiftOverlappingCardsForResize(cards, card.id, previousHeights);
     }
   }
   const byId = new Map(cards.map((card) => [card.id, card]));

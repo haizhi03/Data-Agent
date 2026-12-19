@@ -33,9 +33,12 @@ export interface DiagramCard {
 }
 
 /** Makes room for a growing card without moving cards that still fit. */
-export function shiftOverlappingCardsForResize(cards: DiagramCard[], resizedId: string, previousHeight: number) {
+export function shiftOverlappingCardsForResize(
+  cards: DiagramCard[], resizedId: string, previousHeights: ReadonlyMap<string, number>,
+) {
   const resized = cards.find((card) => card.id === resizedId);
-  if (!resized || resized.height <= previousHeight) return cards;
+  const previousHeight = previousHeights.get(resizedId);
+  if (!resized || previousHeight === undefined || resized.height <= previousHeight) return cards;
   const blockers = [{ card: resized, previousBottom: resized.y + previousHeight }];
   const shifted = new Map<string, DiagramCard>();
   const below = cards.filter((card) => card.id !== resized.id).sort((a, b) => a.y - b.y);
@@ -49,7 +52,9 @@ export function shiftOverlappingCardsForResize(cards: DiagramCard[], resizedId: 
     if (y === card.y) continue;
     const moved = { ...card, y };
     shifted.set(card.id, moved);
-    blockers.push({ card: moved, previousBottom: card.y + card.height });
+    // All cards already have their new heights. Use the old height when deciding
+    // which neighbours were below a moved card before this batch of changes.
+    blockers.push({ card: moved, previousBottom: card.y + (previousHeights.get(card.id) ?? card.height) });
   }
   return shifted.size ? cards.map((card) => shifted.get(card.id) ?? card) : cards;
 }
