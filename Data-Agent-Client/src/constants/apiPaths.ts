@@ -6,6 +6,7 @@ export const ApiPaths = {
   TABLES_COMMENTS: '/tables/comments',
   TABLES_COMMENT: '/tables/comment',
   TABLES_ER_DIAGRAM: '/tables/er-diagram',
+  TABLES_ER_NEIGHBORS: '/tables/er-diagram/neighbors',
   TABLES_DDL: '/tables/ddl',
   TABLES_STRUCTURE: '/tables/structure',
   TABLES_STRUCTURE_RULES: '/tables/structure/rules',

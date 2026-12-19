@@ -32,9 +32,19 @@ export interface TableTabMetadata extends ConsoleTabMetadata {
 
 export type TableDataTabMetadata = TableTabMetadata;
 
+export interface ErExplorationSeed {
+  catalog?: string | null;
+  schema?: string | null;
+  name: string;
+}
+
 export interface ErDiagramTabMetadata extends ConsoleTabMetadata {
   catalog?: string | null;
   schema?: string | null;
+  exploration?: {
+    id: string;
+    seed: ErExplorationSeed;
+  };
 }
 
 /**

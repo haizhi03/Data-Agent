@@ -1028,6 +1028,11 @@
   cursor: grabbing;
 }
 
+/* Let Ctrl/Command clicks reach the cards inside a box selection. */
+.er-diagram-flow[data-multi-select="true"] .react-flow__nodesselection-rect {
+  pointer-events: none;
+}
+
 .er-diagram-zoom-bar {
   container: er-zoom / inline-size;
 }

@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, type MouseEvent } from 'react';
 import { Handle, Position, useNodeId, useUpdateNodeInternals, type Node, type NodeProps } from '@xyflow/react';
 import { useTranslation } from 'react-i18next';
 import { ChevronDown, ChevronUp, KeyRound } from 'lucide-react';
@@ -6,6 +6,7 @@ import { I18N_KEYS } from '../../constants/i18nKeys';
 import type { ErTable } from '../../services/table.service';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/Tooltip';
 import { ErDiagramColumnMenu } from './ErDiagramColumnMenu';
+import { ErExplorationNodeMenu } from './ErDiagramExplorationActions';
 import type { ErColumnDisplay } from './erDiagramColumns';
 import { columnHandleId, overflowHandleId } from './erDiagramEdges';
 import { useErDiagramInteraction } from './erDiagramInteraction';
@@ -58,6 +59,13 @@ function SideHandles({ role, side, column }: { role: 'source' | 'target'; side: 
   );
 }
 
+function isMultiSelectPress(event: MouseEvent<HTMLDivElement>) {
+  const { target } = event;
+  return event.button === 0 && (event.ctrlKey || event.metaKey)
+    && target instanceof Element && event.currentTarget.contains(target)
+    && !target.closest('button, [role="menu"]');
+}
+
 export function ErTableNode({ data, selected }: NodeProps<ErTableNodeType>) {
   const { t } = useTranslation();
   const interaction = useErDiagramInteraction();
@@ -79,23 +87,25 @@ export function ErTableNode({ data, selected }: NodeProps<ErTableNodeType>) {
 
   const sought = interaction.soughtTables?.has(id) === true;
   const dimmed = interaction.dimmedTables.has(id) || (interaction.soughtTables != null && !sought);
-  return (
+  const card = (
     <div
       className={`flex h-full w-full flex-col overflow-hidden rounded-md border theme-bg-popup shadow-sm ${table.external ? 'border-dashed border-rose-400/80' : 'theme-border'} ${selected ? 'ring-2 ring-blue-500' : sought ? 'ring-2 ring-amber-500' : ''} ${dimmed ? 'opacity-40' : ''} ${sought ? 'relative z-10' : ''}`}
       style={{ width: CARD_WIDTH, height }}
       onDoubleClick={(event) => {
-        if (!table.external) return;
+        if (!table.external || event.ctrlKey || event.metaKey) return;
         event.stopPropagation();
         interaction.openExternal(table);
       }}
       onPointerDownCapture={(event) => {
-        if (event.button !== 0 || !nodeId) return;
-        const target = event.target as HTMLElement;
-        if (target.closest('button, [role="menu"]')) return;
-        if (!(event.ctrlKey || event.metaKey)) return;
-        event.stopPropagation();
+        if (!isMultiSelectPress(event)) return;
+        // A modified click must not start a header drag.
         event.preventDefault();
-        interaction.modifySelection(nodeId);
+      }}
+      onClickCapture={(event) => {
+        if (!isMultiSelectPress(event)) return;
+        // Consume the click before React Flow's shortcut can toggle the same node again.
+        event.stopPropagation();
+        if (nodeId && !interaction.busy) interaction.modifySelection(nodeId);
       }}
     >
       <div
@@ -226,4 +236,7 @@ export function ErTableNode({ data, selected }: NodeProps<ErTableNodeType>) {
       )}
     </div>
   );
+  return interaction.exploration
+    ? <ErExplorationNodeMenu table={table} actions={interaction.exploration}>{card}</ErExplorationNodeMenu>
+    : card;
 }

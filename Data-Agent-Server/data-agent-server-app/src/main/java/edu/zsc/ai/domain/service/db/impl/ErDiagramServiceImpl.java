@@ -125,7 +125,7 @@ public class ErDiagramServiceImpl implements ErDiagramService {
         return result;
     }
 
-    private String formatType(ColumnMetadata column) {
+    static String formatType(ColumnMetadata column) {
         String typeName = column.typeName() == null ? "" : column.typeName();
         String upper = typeName.toUpperCase(Locale.ROOT);
         int size = column.columnSize();

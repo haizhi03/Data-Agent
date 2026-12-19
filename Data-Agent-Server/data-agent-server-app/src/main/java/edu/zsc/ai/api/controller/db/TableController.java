@@ -5,6 +5,7 @@ import edu.zsc.ai.domain.model.context.DbContext;
 import edu.zsc.ai.domain.model.dto.request.db.BatchTableRowsRequest;
 import edu.zsc.ai.domain.model.dto.request.db.DeleteTableRowRequest;
 import edu.zsc.ai.domain.model.dto.request.db.DeleteTableRequest;
+import edu.zsc.ai.domain.model.dto.request.db.ErDiagramNeighborsRequest;
 import edu.zsc.ai.domain.model.dto.request.db.ErDiagramRequest;
 import edu.zsc.ai.domain.model.dto.request.db.InsertTableRowRequest;
 import edu.zsc.ai.domain.model.dto.request.db.RenameTableRequest;
@@ -13,12 +14,14 @@ import edu.zsc.ai.domain.model.dto.request.db.UpdateTableCommentRequest;
 import edu.zsc.ai.domain.model.dto.request.db.UpdateTableRowRequest;
 import edu.zsc.ai.domain.model.dto.response.base.ApiResponse;
 import edu.zsc.ai.domain.model.dto.response.db.BatchTableRowsResponse;
+import edu.zsc.ai.domain.model.dto.response.db.ErDiagramNeighborsResponse;
 import edu.zsc.ai.domain.model.dto.response.db.ErDiagramResponse;
 import edu.zsc.ai.domain.model.dto.response.db.ExecuteSqlResponse;
 import edu.zsc.ai.domain.model.dto.response.db.ImportTableDataResponse;
 import edu.zsc.ai.domain.model.dto.response.db.TableDataResponse;
 import edu.zsc.ai.domain.model.dto.request.db.TableStructureDraftRequest;
 import edu.zsc.ai.domain.model.dto.response.db.ApplyTableStructureResponse;
+import edu.zsc.ai.domain.service.db.ErDiagramNeighborsService;
 import edu.zsc.ai.domain.service.db.ErDiagramService;
 import edu.zsc.ai.domain.service.db.SqlTemplateService;
 import edu.zsc.ai.domain.service.db.TableService;
@@ -61,6 +64,7 @@ public class TableController {
 
     private final TableService tableService;
     private final ErDiagramService erDiagramService;
+    private final ErDiagramNeighborsService erDiagramNeighborsService;
     private final SqlTemplateService sqlTemplateService;
     private final TableStructureService tableStructureService;
 
@@ -80,6 +84,12 @@ public class TableController {
                 request.getConnectionId(), request.getCatalog(), request.getSchema(), request.isAll(), requested);
         DbContext db = new DbContext(request.getConnectionId(), request.getCatalog(), request.getSchema());
         return ApiResponse.success(erDiagramService.load(db, request.isAll(), request.getTables()));
+    }
+
+    @PostMapping("/er-diagram/neighbors")
+    public ApiResponse<ErDiagramNeighborsResponse> erDiagramNeighbors(
+            @Valid @RequestBody ErDiagramNeighborsRequest request) {
+        return ApiResponse.success(erDiagramNeighborsService.load(request));
     }
 
     @GetMapping
