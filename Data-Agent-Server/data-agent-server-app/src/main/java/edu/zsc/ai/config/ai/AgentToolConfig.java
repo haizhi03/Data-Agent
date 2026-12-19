@@ -20,6 +20,9 @@ import edu.zsc.ai.agent.tool.orchestrator.CallingPlannerTool;
 import edu.zsc.ai.agent.tool.plan.ExitPlanModeTool;
 import edu.zsc.ai.agent.tool.skill.ActivateSkillTool;
 import edu.zsc.ai.agent.tool.sql.ExecuteSqlTool;
+import edu.zsc.ai.agent.tool.sql.ExplainPlanCompareTool;
+import edu.zsc.ai.agent.tool.sql.ExplainPlanTool;
+import edu.zsc.ai.agent.tool.sql.IndexAdvisorTool;
 import edu.zsc.ai.agent.tool.sql.GetConnectionsTool;
 import edu.zsc.ai.agent.tool.sql.GetDatabasesTool;
 import edu.zsc.ai.agent.tool.sql.GetObjectDetailTool;
@@ -30,6 +33,7 @@ import edu.zsc.ai.agent.tool.todo.TodoTool;
 import edu.zsc.ai.common.constant.InvocationContextConstant;
 import edu.zsc.ai.common.enums.ai.AgentModeEnum;
 import edu.zsc.ai.common.enums.ai.AgentTypeEnum;
+import edu.zsc.ai.common.enums.ai.ToolNameEnum;
 import edu.zsc.ai.config.ai.model.ModelRunSnapshot;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -77,6 +81,19 @@ public class AgentToolConfig {
                     TodoTool.class,
                     ExitPlanModeTool.class
             ),
+            ToolScope.MAIN_EXPLAIN, Set.of(
+                    GetDatabasesTool.class,
+                    GetSchemasTool.class,
+                    SearchObjectsTool.class,
+                    GetObjectDetailTool.class,
+                    GetConnectionsTool.class,
+                    ExecuteSqlTool.class,
+                    ExplainPlanTool.class,
+                    IndexAdvisorTool.class,
+                    ExplainPlanCompareTool.class,
+                    ActivateSkillTool.class,
+                    ThinkingTool.class
+            ),
             ToolScope.EXPLORER, Set.of(
                     TodoTool.class,
                     SearchObjectsTool.class,
@@ -100,12 +117,29 @@ public class AgentToolConfig {
     }
 
     public ToolBundle buildToolBundle(List<Object> agentTools) {
+        return buildToolBundle(agentTools, Set.of());
+    }
+
+    /**
+     * Build the Main Agent tool bundle for a mode. Explain mode is strictly
+     * read-only, so write-capable tool methods are dropped by name even though
+     * their owning bean is whitelisted.
+     */
+    public ToolBundle buildMainToolBundle(List<Object> agentTools, AgentModeEnum mode) {
+        Set<String> excluded = mode == AgentModeEnum.EXPLAIN
+                ? Set.of(ToolNameEnum.EXECUTE_NON_SELECT_SQL.getToolName())
+                : Set.of();
+        return buildToolBundle(resolveMainTools(agentTools, mode), excluded);
+    }
+
+    public ToolBundle buildToolBundle(List<Object> agentTools, Set<String> excludedToolNames) {
         if (CollectionUtils.isEmpty(agentTools)) {
             return new ToolBundle(Map.of(), Set.of());
         }
 
         List<ToolRegistration> registrations = agentTools.stream()
                 .flatMap(tool -> resolveToolRegistrations(tool).stream())
+                .filter(registration -> !excludedToolNames.contains(registration.specification().name()))
                 .toList();
 
         ToolSpecifications.validateSpecifications(registrations.stream()
@@ -145,7 +179,11 @@ public class AgentToolConfig {
      * enterPlanMode is not exposed. exitPlanMode is exposed only in direct Plan mode.
      */
     public List<Object> resolveMainTools(List<Object> agentTools, AgentModeEnum mode) {
-        ToolScope scope = mode == AgentModeEnum.PLAN ? ToolScope.MAIN_PLAN : ToolScope.MAIN_AGENT;
+        ToolScope scope = switch (mode) {
+            case PLAN -> ToolScope.MAIN_PLAN;
+            case EXPLAIN -> ToolScope.MAIN_EXPLAIN;
+            default -> ToolScope.MAIN_AGENT;
+        };
         return resolveTools(agentTools, scope);
     }
 
@@ -229,6 +267,7 @@ public class AgentToolConfig {
     private enum ToolScope {
         MAIN_AGENT,
         MAIN_PLAN,
+        MAIN_EXPLAIN,
         EXPLORER,
         PLANNER,
         MEMORY_WRITER

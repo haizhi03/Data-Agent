@@ -41,7 +41,7 @@ public final class ModelTokenPolicy {
         if (override != null && (override < 256 || override > MAX_OUTPUT)) throw new IllegalArgumentException("Invalid output limit");
         boolean reasoning = thinking != MultiProviderProperties.ThinkingMode.DISABLED;
         int chosen = override != null ? override : switch (purpose) {
-            case MAIN_CHAT, EXPLORER, PLANNER -> 8192;
+            case MAIN_CHAT, EXPLAIN, EXPLORER, PLANNER -> 8192;
             case COMPRESSION, MEMORY_WRITER -> 2048;
         };
         if (reasoning) chosen = Math.max(chosen, 8192);

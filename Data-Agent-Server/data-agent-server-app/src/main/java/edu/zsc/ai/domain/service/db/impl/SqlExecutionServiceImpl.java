@@ -32,6 +32,7 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -83,8 +84,9 @@ public class SqlExecutionServiceImpl implements SqlExecutionService {
         }
 
         ExecuteSqlResponse response = SqlExecutionConverter.toResponse(result);
-        if (result != null && result.isSuccess() && isDdl(validator, sql)) {
+        if (result != null && result.isSuccess() && isSchemaOrStatisticsStatement(validator, sql)) {
             completionCache.invalidate(db.connectionId());
+            SchemaVersionRegistry.bump(db.connectionId());
         }
         if (response != null) {
             response.setDatabaseName(db.catalog());
@@ -143,8 +145,10 @@ public class SqlExecutionServiceImpl implements SqlExecutionService {
         }
         for (int i = 0; i < batch.getResults().size(); i++) {
             SqlCommandResult result = batch.getResults().get(i);
-            if (result.isSuccess() && isDdl(validator, sqls.get(i))) {
+            if (result.isSuccess() && isSchemaOrStatisticsStatement(validator, sqls.get(i))) {
                 completionCache.invalidate(db.connectionId());
+                // Schema/statistics changed: bump the version so schema-dependent caches (execution plans) miss.
+                SchemaVersionRegistry.bump(db.connectionId());
                 break;
             }
         }
@@ -454,6 +458,62 @@ public class SqlExecutionServiceImpl implements SqlExecutionService {
         } catch (RuntimeException e) {
             return false;
         }
+    }
+
+    /** DDL 会改变 schema；ANALYZE/OPTIMIZE 会改变统计信息，二者都可能让执行计划缓存过期。 */
+    private boolean isSchemaOrStatisticsStatement(SqlValidator validator, String sql) {
+        if (isDdl(validator, sql)) {
+            return true;
+        }
+        String keyword = firstKeyword(sql);
+        return "ANALYZE".equals(keyword) || "OPTIMIZE".equals(keyword);
+    }
+
+    private static String firstKeyword(String sql) {
+        if (sql == null || sql.isBlank()) {
+            return "";
+        }
+        int index = 0;
+        int length = sql.length();
+        while (index < length) {
+            char current = sql.charAt(index);
+            char next = index + 1 < length ? sql.charAt(index + 1) : 0;
+            if (Character.isWhitespace(current)) {
+                index++;
+                continue;
+            }
+            if (current == '-' && next == '-') {
+                index += 2;
+                while (index < length && sql.charAt(index) != '\n') {
+                    index++;
+                }
+                continue;
+            }
+            if (current == '#') {
+                index++;
+                while (index < length && sql.charAt(index) != '\n') {
+                    index++;
+                }
+                continue;
+            }
+            if (current == '/' && next == '*') {
+                index += 2;
+                while (index + 1 < length && !(sql.charAt(index) == '*' && sql.charAt(index + 1) == '/')) {
+                    index++;
+                }
+                index += 2;
+                continue;
+            }
+            break;
+        }
+        if (index > length) {
+            index = length;
+        }
+        int start = index;
+        while (index < length && Character.isLetter(sql.charAt(index))) {
+            index++;
+        }
+        return sql.substring(start, index).toUpperCase(Locale.ROOT);
     }
 
     private boolean isAtomicStatement(SqlValidator validator, String sql) {

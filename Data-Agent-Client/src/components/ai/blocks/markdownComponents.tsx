@@ -106,7 +106,9 @@ export function useMarkdownComponents(
       const language = match ? match[1] : '';
       const isInline = !match;
       if (!isInline) {
-        const code = String(children).replace(/\n$/, '');
+        // An empty fenced block gives `children === undefined`, which used to render "undefined".
+        const raw = Array.isArray(children) ? children.join('') : (children ?? '');
+        const code = String(raw).replace(/\n$/, '');
         return <SqlCodeBlock variant="block" sql={code} language={language || 'text'} />;
       }
       return (

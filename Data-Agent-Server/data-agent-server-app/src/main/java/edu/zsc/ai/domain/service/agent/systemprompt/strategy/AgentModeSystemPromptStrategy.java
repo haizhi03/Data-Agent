@@ -23,6 +23,9 @@ public class AgentModeSystemPromptStrategy extends AbstractSystemPromptHandler {
         if (agentType == AgentTypeEnum.MAIN && agentMode == AgentModeEnum.PLAN) {
             return "模式：计划\n- 只分析、梳理和制定计划\n- 不执行 SQL 或其他有副作用的动作\n- 计划仍要具体、可执行、可交接";
         }
+        if (agentType == AgentTypeEnum.MAIN && agentMode == AgentModeEnum.EXPLAIN) {
+            return "模式：SQL 解释（只读）\n- 只解释、分析和优化用户提供的 SQL\n- 不改变数据或结构，不执行写操作\n- 需要证据时只读取元数据、执行 EXPLAIN 或只读查询";
+        }
         if (agentType == AgentTypeEnum.MAIN) {
             return "模式：普通执行\n- 可以编排、检查、计划、执行并回复用户\n- 只使用当前会话暴露给该 agent 的工具";
         }

@@ -34,13 +34,28 @@ public class ModelConfigResolver {
         String mainId = !blank(modelConfigId) ? modelConfigId : alias != null ? alias : repository.binding(access, ModelPurpose.MAIN_CHAT);
         EnumMap<ModelPurpose, ResolvedModelConfig> models = new EnumMap<>(ModelPurpose.class);
         for (ModelPurpose purpose : ModelPurpose.values()) {
-            String id = purpose == ModelPurpose.MAIN_CHAT ? mainId : repository.binding(access, purpose);
+            String id = resolveTargetId(access, purpose, mainId);
             ResolvedModelConfig config = resolve(id, access, purpose);
             if (purpose == ModelPurpose.MAIN_CHAT && !config.chatVisible()) throw ModelIntegrationException.unavailable();
             if (purpose == ModelPurpose.MAIN_CHAT) config=ModelThinkingOptions.forRequest(config,thinkingMode);
             models.put(purpose, config);
         }
         return new ModelRunSnapshot(models, repository.maxCallsPerRun());
+    }
+
+    /**
+     * EXPLAIN is an optional purpose: when no dedicated model is bound it falls back to the
+     * main-chat model, so existing installations keep working without re-configuration.
+     */
+    private String resolveTargetId(ModelAccessContext access, ModelPurpose purpose, String mainId) {
+        if (purpose == ModelPurpose.MAIN_CHAT) {
+            return mainId;
+        }
+        String bound = repository.binding(access, purpose);
+        if (bound == null && purpose == ModelPurpose.EXPLAIN) {
+            return mainId;
+        }
+        return bound;
     }
 
     public List<ResolvedModelConfig> listAvailable() {

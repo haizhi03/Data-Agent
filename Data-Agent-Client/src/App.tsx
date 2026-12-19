@@ -78,6 +78,7 @@ function App() {
     const [showAI, setShowAI] = useState(false);
     const [showExplorer, setShowExplorer] = useState(true);
     const aiComposeRequest = useUiStore((state) => state.aiComposeRequest);
+    const aiFocusRequest = useUiStore((state) => state.aiFocusRequest);
 
     // Reveal the AI sidebar when another panel asks it to compose a prompt.
     useEffect(() => {
@@ -85,6 +86,13 @@ function App() {
             setShowAI(true);
         }
     }, [aiComposeRequest]);
+
+    // Same for "ask freely": the composer has to be mounted before it can take focus.
+    useEffect(() => {
+        if (aiFocusRequest) {
+            setShowAI(true);
+        }
+    }, [aiFocusRequest]);
 
     // Wait until the persisted session is available. An earlier unauthenticated
     // request fails once and leaves the add-database menu stuck on "loading".

@@ -79,6 +79,7 @@ export function AIAssistant({ onClosePanel, historyAsLeftSidebar = false }: AIAs
 
   const [agent, setAgentState] = useState<AgentType>(DEFAULT_AGENT);
   const [modelOptions, setModelOptions] = useState<ModelOption[]>(FALLBACK_MODELS);
+  const [modelsLoaded, setModelsLoaded] = useState(false);
   const [model, setModelState] = useState<string>(DEFAULT_MODEL);
   const [thinkingMode, setThinkingModeState] = useState<ThinkingMode | undefined>();
   const [chatContext, setChatContext] = useState<ChatContext>({});
@@ -98,23 +99,20 @@ export function AIAssistant({ onClosePanel, historyAsLeftSidebar = false }: AIAs
   const [isCompacting, setIsCompacting] = useState(false);
   const [input, setInput] = useState('');
 
+  /** Focus the composer; re-run shortly after because Radix restores focus to the menu trigger on close. */
+  const focusComposer = useCallback(() => {
+    const inputEl = document.querySelector<HTMLTextAreaElement>(
+      `textarea[${DataAttributes.AI_INPUT}]`,
+    );
+    if (!inputEl) return;
+    inputEl.focus();
+    inputEl.setSelectionRange(inputEl.value.length, inputEl.value.length);
+  }, []);
+
   // Receives prompts composed elsewhere (e.g. the result panel's AI fix button).
   const aiComposeRequest = useUiStore((state) => state.aiComposeRequest);
+  const clearAiComposeRequest = useUiStore((state) => state.clearAiComposeRequest);
   const lastAiComposeIdRef = useRef(0);
-  useEffect(() => {
-    if (!aiComposeRequest || aiComposeRequest.id === lastAiComposeIdRef.current) {
-      return;
-    }
-    lastAiComposeIdRef.current = aiComposeRequest.id;
-    setInput(aiComposeRequest.text);
-    requestAnimationFrame(() => {
-      const inputEl = document.querySelector<HTMLTextAreaElement>(
-        `textarea[${DataAttributes.AI_INPUT}]`,
-      );
-      inputEl?.focus();
-      inputEl?.setSelectionRange(inputEl.value.length, inputEl.value.length);
-    });
-  }, [aiComposeRequest]);
 
   const setUserMentions = useCallback<Dispatch<SetStateAction<ChatUserMention[]>>>((value) => {
     const next =
@@ -175,23 +173,33 @@ export function AIAssistant({ onClosePanel, historyAsLeftSidebar = false }: AIAs
     }
   }, [historyAsLeftSidebar, historySidebarOpen]);
 
-  // Restore mode/model when active conversation changes
-  const prevActiveConversationIdRef = useRef<number | null | undefined>(undefined);
+  // Restore mode/model when active conversation changes. Waits for the real model list so a
+  // conversation opened while models are still loading does not get the account default.
+  const prefsAppliedConversationIdRef = useRef<number | null | undefined>(Number.NaN);
   useEffect(() => {
-    if (prevActiveConversationIdRef.current === activeConversationId) return;
-    prevActiveConversationIdRef.current = activeConversationId;
+    if (prefsAppliedConversationIdRef.current === activeConversationId) return;
 
     const prefs = getActivePrefs();
     if (prefs) {
       setAgentState(prefs.agent as AgentType);
-      setModelState(prefs.model);
       setThinkingModeState(prefs.thinkingMode);
     } else {
       setAgentState(DEFAULT_AGENT);
-      setModelState(defaultModelSelection(modelOptions));
       setThinkingModeState(undefined);
     }
-  }, [activeConversationId, getActivePrefs, modelOptions]);
+    if (!modelsLoaded) return;
+
+    const preferredModel = prefs?.model ?? '';
+    // A remembered model may be gone (renamed/removed); never restore an unusable
+    // value, otherwise the picker falls back to "no models" after sending.
+    const restoredModel = modelOptions.some((option) => option.modelName === preferredModel)
+      ? preferredModel
+      : modelOptions.length > 0
+        ? defaultModelSelection(modelOptions)
+        : null;
+    if (restoredModel !== null) setModelState(restoredModel);
+    prefsAppliedConversationIdRef.current = activeConversationId;
+  }, [activeConversationId, getActivePrefs, modelOptions, modelsLoaded]);
 
   // Setters that also persist the choice into the active runtime
   const setAgent = useCallback((value: AgentType) => {
@@ -209,6 +217,43 @@ export function AIAssistant({ onClosePanel, historyAsLeftSidebar = false }: AIAs
     setThinkingModeState(value);
     setActivePrefs({ agent, model, thinkingMode: value });
   }, [agent, model, setActivePrefs]);
+
+  useEffect(() => {
+    if (!aiComposeRequest || aiComposeRequest.id === lastAiComposeIdRef.current) {
+      return;
+    }
+    lastAiComposeIdRef.current = aiComposeRequest.id;
+    // Consume the request so closing/reopening the panel does not replay an old prompt.
+    clearAiComposeRequest();
+    setInput(aiComposeRequest.text);
+    if (aiComposeRequest.agent) {
+      setAgentState(aiComposeRequest.agent);
+      // Do not persist an empty model while the model list is still loading.
+      if (model) setActivePrefs({ agent: aiComposeRequest.agent, model, thinkingMode });
+    }
+    requestAnimationFrame(focusComposer);
+    const focusTimer = window.setTimeout(focusComposer, 80);
+    return () => window.clearTimeout(focusTimer);
+  }, [aiComposeRequest, clearAiComposeRequest, model, setActivePrefs, thinkingMode, focusComposer]);
+
+  // "Ask freely" entries only move focus here; the draft is untouched.
+  const aiFocusRequest = useUiStore((state) => state.aiFocusRequest);
+  const lastAiFocusIdRef = useRef(0);
+  useEffect(() => {
+    if (!aiFocusRequest || aiFocusRequest === lastAiFocusIdRef.current) return;
+    lastAiFocusIdRef.current = aiFocusRequest;
+    requestAnimationFrame(focusComposer);
+    // The sidebar may still be mounting (opened by this same request), so retry briefly.
+    const timers = [80, 200, 400].map((delay) => window.setTimeout(focusComposer, delay));
+    return () => timers.forEach((timer) => window.clearTimeout(timer));
+  }, [aiFocusRequest, focusComposer]);
+
+  // SQL blocks in chat can be applied to the active editor only while explaining.
+  const setExplainAgentActive = useUiStore((state) => state.setExplainAgentActive);
+  useEffect(() => {
+    setExplainAgentActive(agent === 'Explain');
+    return () => setExplainAgentActive(false);
+  }, [agent, setExplainAgentActive]);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const chatInputAnchorRef = useRef<HTMLDivElement>(null);
@@ -238,10 +283,14 @@ export function AIAssistant({ onClosePanel, historyAsLeftSidebar = false }: AIAs
   useEffect(() => {
     let active = true;
     setModelOptions([]);
+    setModelsLoaded(false);
+    // A new model scope invalidates the model restored for the previous scope.
+    prefsAppliedConversationIdRef.current = Number.NaN;
     setThinkingModeState(undefined);
     aiService.getModels(true).then((list) => {
       if (!active) return;
       setModelOptions(list);
+      setModelsLoaded(true);
       if (list.length > 0) {
         setModelState((current) => {
           return list.some((option) => option.modelName === current) ? current : defaultModelSelection(list);
@@ -249,6 +298,9 @@ export function AIAssistant({ onClosePanel, historyAsLeftSidebar = false }: AIAs
       } else {
         setModelState('');
       }
+    }).catch(() => {
+      // Keep the UI usable: preferences can still be restored, but there is no model to send with.
+      if (active) setModelsLoaded(true);
     });
     return () => { active = false; };
   }, [modelScope]);
@@ -259,6 +311,9 @@ export function AIAssistant({ onClosePanel, historyAsLeftSidebar = false }: AIAs
     const activeMentions = resolveMentionsInText(messageText, userMentionsRef.current);
     const erFocus = useErQueryFocusStore.getState().focus;
     userHasScrolledUpRef.current = false;
+    // Persist the current selection before a new conversation ID is assigned, so
+    // the post-send restore cannot fall back to an empty model.
+    setActivePrefs({ agent, model, thinkingMode });
     submitMessage(messageText, {
       ...(activeMentions.length > 0 ? { userMentions: activeMentions } : {}),
       ...(erFocus ? { erFocus } : {}),
@@ -266,7 +321,7 @@ export function AIAssistant({ onClosePanel, historyAsLeftSidebar = false }: AIAs
     setInput('');
     setUserMentions([]);
     if (erFocus) useErQueryFocusStore.getState().clear();
-  }, [input, setInput, submitMessage, setUserMentions, modelOptions, model]);
+  }, [agent, input, setInput, submitMessage, setUserMentions, modelOptions, model, thinkingMode, setActivePrefs]);
 
   const chatMessages = chatMessagesToMessages(messages);
   const persistedConversationId =

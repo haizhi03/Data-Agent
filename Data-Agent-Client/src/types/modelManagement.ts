@@ -1,6 +1,6 @@
 export type ApiStyle = 'OPENAI_CHAT_COMPLETIONS' | 'OPENAI_RESPONSES' | 'ANTHROPIC_MESSAGES' | 'DASHSCOPE_CHAT';
 export type ThinkingMode = 'DISABLED' | 'ENABLED' | 'ADAPTIVE';
-export type ModelPurpose = 'MAIN_CHAT' | 'EXPLORER' | 'PLANNER' | 'COMPRESSION' | 'MEMORY_WRITER';
+export type ModelPurpose = 'MAIN_CHAT' | 'EXPLAIN' | 'EXPLORER' | 'PLANNER' | 'COMPRESSION' | 'MEMORY_WRITER';
 export interface ModelManagementStatus { enabled: boolean; persistent: boolean; canManage: boolean; credentialStorageReady: boolean }
 export interface ConnectionTestInput {
   connectionId?: string; expectedVersion?: number; provider: string; apiStyle: ApiStyle;

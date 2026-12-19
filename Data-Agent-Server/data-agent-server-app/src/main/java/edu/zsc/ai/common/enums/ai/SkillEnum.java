@@ -15,6 +15,12 @@ public enum SkillEnum {
             "chart",
             "skills/chart/SKILL.md",
             "为最终结构化图表输出提供图表渲染指导。"
+    ),
+
+    SQL_EXPLAIN(
+            "sql-explain",
+            "skills/sql-explain/SKILL.md",
+            "为 SQL 解释模式提供固定的五段式输出结构与只读分析约束。"
     );
 
     private final String skillName;

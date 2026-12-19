@@ -44,7 +44,8 @@ public class MySqlSqlValidator implements SqlValidator {
         return SqlValidationResult.valid(
                 extractor.getSqlType(),
                 extractor.getTables(),
-                extractor.getColumns()
+                extractor.getColumns(),
+                extractor.getAliasMap()
         );
     }
 

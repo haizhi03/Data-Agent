@@ -7,6 +7,9 @@ const CHART_TOOL_NAMES = new Set(['renderChart']);
 const SKILL_TOOL_NAMES = new Set(['activateSkill']);
 const FILE_EXPORT_TOOL_NAMES = new Set(['exportFile']);
 const EXECUTE_SELECT_TOOL_NAMES = new Set(['executeSelectSql']);
+const EXPLAIN_PLAN_TOOL_NAMES = new Set(['explainPlan']);
+const INDEX_ADVISOR_TOOL_NAMES = new Set(['suggestIndexes']);
+const COMPARE_PLAN_TOOL_NAMES = new Set(['compareExplainPlans']);
 const GET_OBJECT_DETAIL_TOOL_NAMES = new Set(['getObjectDetail']);
 
 /**
@@ -33,6 +36,12 @@ export enum ToolType {
   FILE_EXPORT = 'FILE_EXPORT',
   /** executeSelectSql - renders structured query results. */
   EXECUTE_SELECT = 'EXECUTE_SELECT',
+  /** explainPlan - renders a collapsible execution-plan card with risks. */
+  EXPLAIN_PLAN = 'EXPLAIN_PLAN',
+  /** suggestIndexes - renders candidate index DDL with reasons. */
+  INDEX_ADVISOR = 'INDEX_ADVISOR',
+  /** compareExplainPlans - renders before/after plan metrics and verdict. */
+  COMPARE_PLAN = 'COMPARE_PLAN',
   /** getObjectDetail - renders structured DDL details. */
   GET_OBJECT_DETAIL = 'GET_OBJECT_DETAIL',
   /** SubAgent tools (exploreSchema, generateSqlPlan) - renders as SubAgent card with progress. */
@@ -55,6 +64,9 @@ export function getToolType(toolName: string): ToolType {
   if (SKILL_TOOL_NAMES.has(toolName)) return ToolType.SKILL;
   if (FILE_EXPORT_TOOL_NAMES.has(toolName)) return ToolType.FILE_EXPORT;
   if (EXECUTE_SELECT_TOOL_NAMES.has(toolName)) return ToolType.EXECUTE_SELECT;
+  if (EXPLAIN_PLAN_TOOL_NAMES.has(toolName)) return ToolType.EXPLAIN_PLAN;
+  if (INDEX_ADVISOR_TOOL_NAMES.has(toolName)) return ToolType.INDEX_ADVISOR;
+  if (COMPARE_PLAN_TOOL_NAMES.has(toolName)) return ToolType.COMPARE_PLAN;
   if (GET_OBJECT_DETAIL_TOOL_NAMES.has(toolName)) return ToolType.GET_OBJECT_DETAIL;
   if (isCallingSubAgentTool(toolName)) return ToolType.CALLING_SUB_AGENT;
   return ToolType.GENERIC;

@@ -2,6 +2,8 @@ package edu.zsc.ai.aspect;
 
 import dev.langchain4j.invocation.InvocationParameters;
 import edu.zsc.ai.context.AgentInvocationContext;
+import edu.zsc.ai.agent.tool.error.AgentToolExecuteException;
+import edu.zsc.ai.agent.tool.error.ToolErrorCode;
 import edu.zsc.ai.agent.tool.error.ToolErrorMapper;
 import edu.zsc.ai.agent.tool.model.AgentToolResult;
 import lombok.extern.slf4j.Slf4j;
@@ -35,6 +37,12 @@ public class AgentToolContextAspect {
             Object result = joinPoint.proceed();
             return enrichResult(ctx, result);
         } catch (Throwable t) {
+            // 安全拒绝必须以工具错误的形式暴露（isError=true），否则前端会把“被拦截”
+            // 渲染成一次正常完成的步骤，用户看不出这条 SQL 根本没有执行。
+            if (t instanceof AgentToolExecuteException refused
+                    && refused.getErrorCode() == ToolErrorCode.SCOPE_VIOLATION) {
+                throw refused;
+            }
             Object mappedFailure = toolErrorMapper.mapFailure(signature.getMethod(), joinPoint.getArgs(), t);
             return enrichResult(ctx, mappedFailure);
         }

@@ -5,6 +5,9 @@ import { ToolRunExecuting } from './ToolRunExecuting';
 import { GenericToolRun } from './GenericToolRun';
 import { ChartToolBlock } from './ChartToolBlock';
 import { ExecuteSelectSqlBlock } from './ExecuteSelectSqlBlock';
+import { ExplainPlanBlock } from './ExplainPlanBlock';
+import { IndexSuggestionBlock } from './IndexSuggestionBlock';
+import { ComparePlanBlock } from './ComparePlanBlock';
 import { GetObjectDetailBlock } from './GetObjectDetailBlock';
 import { SkillToolBlock } from './SkillToolBlock';
 import { ExportFileToolBlock } from './ExportFileToolBlock';
@@ -142,6 +145,10 @@ export function ToolRunBlock({
     responseError
     && toolType !== ToolType.CHART
     && toolType !== ToolType.FILE_EXPORT
+    // These blocks render their own structured failure card; keeping them avoids a raw JSON dump.
+    && toolType !== ToolType.EXPLAIN_PLAN
+    && toolType !== ToolType.INDEX_ADVISOR
+    && toolType !== ToolType.COMPARE_PLAN
   ) {
     return (
       <GenericToolRun
@@ -230,6 +237,15 @@ export function ToolRunBlock({
           responseError={responseError}
         />
       );
+
+    case ToolType.EXPLAIN_PLAN:
+      return <ExplainPlanBlock responseData={executeNonSelectExecutionData} />;
+
+    case ToolType.INDEX_ADVISOR:
+      return <IndexSuggestionBlock responseData={executeNonSelectExecutionData} />;
+
+    case ToolType.COMPARE_PLAN:
+      return <ComparePlanBlock responseData={executeNonSelectExecutionData} />;
 
     case ToolType.GET_OBJECT_DETAIL:
       return (

@@ -5,13 +5,15 @@ import lombok.Getter;
 import java.util.Locale;
 
 /**
- * Agent execution mode: AGENT (execute SQL) or PLAN (analyze and plan only).
+ * Agent execution mode: AGENT (execute SQL), PLAN (analyze and plan only),
+ * EXPLAIN (read-only SQL explanation).
  */
 @Getter
 public enum AgentModeEnum {
 
     AGENT("agent"),
-    PLAN("plan");
+    PLAN("plan"),
+    EXPLAIN("explain");
 
     private final String code;
 
@@ -31,10 +33,17 @@ public enum AgentModeEnum {
         if (PLAN.code.equals(normalized)) {
             return PLAN;
         }
+        if (EXPLAIN.code.equals(normalized)) {
+            return EXPLAIN;
+        }
         return AGENT;
     }
 
     public String promptMode() {
-        return this == PLAN ? "plan" : "normal";
+        return switch (this) {
+            case PLAN -> "plan";
+            case EXPLAIN -> "explain";
+            default -> "normal";
+        };
     }
 }

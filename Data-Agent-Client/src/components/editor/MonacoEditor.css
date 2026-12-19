@@ -3,6 +3,11 @@
   width: 100%;
 }
 
+/* Statement the AI actions would use when nothing is selected. */
+.sql-completion-editor .monaco-editor .sql-statement-highlight {
+  background: rgba(56, 139, 253, 0.10);
+}
+
 .sql-completion-editor .monaco-editor .suggest-widget .monaco-list .monaco-list-row > .contents > .main > .left {
   flex: 1 1 auto;
   min-width: 0;
