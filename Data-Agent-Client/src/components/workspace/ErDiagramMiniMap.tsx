@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { I18N_KEYS } from '../../constants/i18nKeys';
 import {
   CARD_WIDTH,
-  cardHeight,
+  columnDisplayHeight,
   ER_MINIMAP_HEIGHT,
   ER_MINIMAP_WIDTH,
   ER_OVERVIEW_GAP,
@@ -19,12 +19,11 @@ const LOCAL_NODE = 'var(--accent-blue)';
 const EXTERNAL_NODE = '#fb7185';
 
 function rectOf(node: ErTableNodeType) {
-  const table = node.data?.table;
   return {
     x: node.position.x,
     y: node.position.y,
     width: node.measured?.width || node.width || CARD_WIDTH,
-    height: node.measured?.height || node.height || (table ? cardHeight(table.columns.length, !!node.data.expanded) : 0),
+    height: node.height ?? columnDisplayHeight(node.data.columnDisplay, node.data.expanded),
   };
 }
 

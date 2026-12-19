@@ -1,4 +1,5 @@
 import type { ErTable } from '../../services/table.service';
+import type { ErColumnDisplay } from './erDiagramColumns';
 import { ER_ROSE, ER_VIOLET, type ErEdgeData } from './erDiagramEdges';
 import {
   CARD_WIDTH,
@@ -6,7 +7,7 @@ import {
   ROW_HEIGHT,
   EXPAND_BAR_HEIGHT,
   MAX_VISIBLE_ROWS,
-  cardHeight,
+  columnDisplayHeight,
   visibleColumns,
 } from './erDiagramLayout';
 import { columnKey, tableId, type EndMark } from './erDiagramRelations';
@@ -69,6 +70,7 @@ export interface VectorTable {
   badges: VectorBadge[];
   columns: VectorColumn[];
   expandLabel?: string;
+  hiddenLabel?: string;
 }
 
 export interface VectorEdge {
@@ -104,7 +106,7 @@ interface FlowNodeLike {
   position: { x: number; y: number };
   width?: number | null;
   height?: number | null;
-  data: { table: ErTable; expanded: boolean };
+  data: { table: ErTable; expanded: boolean; columnDisplay: ErColumnDisplay };
 }
 
 export interface VectorTableLabels {
@@ -115,6 +117,7 @@ export interface VectorTableLabels {
   junction: string;
   expand: (hidden: number) => string;
   collapse: string;
+  hidden: (count: number) => string;
 }
 
 function num(value: number) {
@@ -164,10 +167,10 @@ function tableTitle(table: ErTable) {
 
 export function vectorTablesFromNodes(nodes: FlowNodeLike[], labels: VectorTableLabels): VectorTable[] {
   return nodes.map((node) => {
-    const table = node.data.table;
+    const { table, columnDisplay } = node.data;
     const id = tableId(table);
     const expanded = !!node.data.expanded;
-    const columns = visibleColumns(table.columns, labels.linked, labels.highlighted, id, expanded);
+    const columns = visibleColumns(columnDisplay.columns, labels.linked, labels.highlighted, id, expanded);
     const badges: VectorBadge[] = [];
     if (table.external) badges.push({ text: labels.external, color: '#e11d48' });
     if (labels.junctions.has(id)) badges.push({ text: labels.junction, color: '#7c3aed', background: '#7c3aed' });
@@ -175,7 +178,7 @@ export function vectorTablesFromNodes(nodes: FlowNodeLike[], labels: VectorTable
       x: node.position.x,
       y: node.position.y,
       width: node.width ?? CARD_WIDTH,
-      height: node.height ?? cardHeight(table.columns.length, expanded),
+      height: node.height ?? columnDisplayHeight(columnDisplay, expanded),
       title: tableTitle(table),
       external: !!table.external,
       badges,
@@ -187,9 +190,10 @@ export function vectorTablesFromNodes(nodes: FlowNodeLike[], labels: VectorTable
         linked: labels.linked.has(columnKey(id, column.name)),
         highlighted: labels.highlighted.has(columnKey(id, column.name)),
       })),
-      expandLabel: table.columns.length > MAX_VISIBLE_ROWS
-        ? (expanded ? labels.collapse : labels.expand(table.columns.length - columns.length))
+      expandLabel: columnDisplay.columns.length > MAX_VISIBLE_ROWS
+        ? (expanded ? labels.collapse : labels.expand(columnDisplay.columns.length - columns.length))
         : undefined,
+      hiddenLabel: columnDisplay.hiddenCount > 0 ? labels.hidden(columnDisplay.hiddenCount) : undefined,
     };
   });
 }
@@ -300,9 +304,9 @@ function tableMarkup(table: VectorTable, theme: VectorTheme) {
       text(nameX + nameWidth + typeWidth, baseline, fitText(column.comment, 11, commentWidth), 11, theme.muted),
     ].join('');
   }).join('');
-  const expand = table.expandLabel
-    ? `<line x1="${num(table.x)}" y1="${num(table.y + table.height - EXPAND_BAR_HEIGHT)}" x2="${num(table.x + table.width)}" y2="${num(table.y + table.height - EXPAND_BAR_HEIGHT)}" stroke="${escapeXml(theme.border)}" stroke-width="1"/>${text(table.x + 8, table.y + table.height - 7, fitText(table.expandLabel, 10, table.width - 16), 10, theme.muted)}`
-    : '';
+  const footer = (label: string, top: number) =>
+    `<line x1="${num(table.x)}" y1="${num(top)}" x2="${num(table.x + table.width)}" y2="${num(top)}" stroke="${escapeXml(theme.border)}" stroke-width="1"/>${text(table.x + 8, top + 15, fitText(label, 10, table.width - 16), 10, theme.muted)}`;
+  const hiddenTop = table.y + table.height - (table.hiddenLabel ? ROW_HEIGHT : 0);
   const stroke = table.external ? theme.externalBorder : theme.border;
   const dash = table.external ? ' stroke-dasharray="4 3"' : '';
   return [
@@ -312,7 +316,8 @@ function tableMarkup(table: VectorTable, theme: VectorTheme) {
     text(table.x + 8, table.y + 22, title, 12, theme.title, 600),
     badges,
     rows,
-    expand,
+    table.expandLabel ? footer(table.expandLabel, hiddenTop - EXPAND_BAR_HEIGHT) : '',
+    table.hiddenLabel ? footer(table.hiddenLabel, hiddenTop) : '',
     `</g>`,
   ].join('');
 }

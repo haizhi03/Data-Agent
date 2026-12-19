@@ -14,9 +14,12 @@ export interface ConstraintMetadata {
 }
 
 export const constraintService = {
-  async listConstraints(connectionId: string, tableName: string, catalog?: string, schema?: string): Promise<ConstraintMetadata[]> {
+  async listConstraints(
+    connectionId: string, tableName: string, catalog?: string, schema?: string, signal?: AbortSignal,
+  ): Promise<ConstraintMetadata[]> {
     const response = await http.get<ConstraintMetadata[]>(ApiPaths.CONSTRAINTS, {
       params: { connectionId, tableName, catalog: catalog || undefined, schema: schema || undefined },
+      signal,
     });
     return response.data;
   },

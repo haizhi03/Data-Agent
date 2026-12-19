@@ -5,14 +5,17 @@ import { ChevronDown, ChevronUp, KeyRound } from 'lucide-react';
 import { I18N_KEYS } from '../../constants/i18nKeys';
 import type { ErTable } from '../../services/table.service';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/Tooltip';
+import { ErDiagramColumnMenu } from './ErDiagramColumnMenu';
+import type { ErColumnDisplay } from './erDiagramColumns';
 import { columnHandleId, overflowHandleId } from './erDiagramEdges';
 import { useErDiagramInteraction } from './erDiagramInteraction';
-import { CARD_WIDTH, cardHeight, MAX_VISIBLE_ROWS, visibleColumns } from './erDiagramLayout';
+import { CARD_WIDTH, columnDisplayHeight, MAX_VISIBLE_ROWS, visibleColumns } from './erDiagramLayout';
 import { columnKey, tableId } from './erDiagramRelations';
 
 export type ErTableNodeData = {
   table: ErTable;
   expanded: boolean;
+  columnDisplay: ErColumnDisplay;
 };
 
 export type ErTableNodeType = Node<ErTableNodeData, 'erTable'>;
@@ -64,14 +67,15 @@ export function ErTableNode({ data, selected }: NodeProps<ErTableNodeType>) {
   const id = tableId(table);
   const title = tableTitle(table);
   const expanded = !!data.expanded;
-  const columns = visibleColumns(table.columns, interaction.linked, interaction.highlighted, id, expanded);
-  const hiddenCount = table.columns.length - columns.length;
-  const height = cardHeight(table.columns.length, expanded);
+  const { columnDisplay } = data;
+  const columns = visibleColumns(columnDisplay.columns, interaction.linked, interaction.highlighted, id, expanded);
+  const overflowCount = columnDisplay.columns.length - columns.length;
+  const height = columnDisplayHeight(columnDisplay, expanded);
   const shownColumnKey = columns.map((column) => column.name).join('\n');
 
   useEffect(() => {
     if (nodeId) updateInternals(nodeId);
-  }, [expanded, nodeId, shownColumnKey, updateInternals]);
+  }, [expanded, height, nodeId, shownColumnKey, updateInternals]);
 
   const sought = interaction.soughtTables?.has(id) === true;
   const dimmed = interaction.dimmedTables.has(id) || (interaction.soughtTables != null && !sought);
@@ -87,7 +91,7 @@ export function ErTableNode({ data, selected }: NodeProps<ErTableNodeType>) {
       onPointerDownCapture={(event) => {
         if (event.button !== 0 || !nodeId) return;
         const target = event.target as HTMLElement;
-        if (target.closest('button')) return;
+        if (target.closest('button, [role="menu"]')) return;
         if (!(event.ctrlKey || event.metaKey)) return;
         event.stopPropagation();
         event.preventDefault();
@@ -111,6 +115,12 @@ export function ErTableNode({ data, selected }: NodeProps<ErTableNodeType>) {
             {t(I18N_KEYS.EXPLORER.ER_DIAGRAM_JUNCTION)}
           </span>
         )}
+        <ErDiagramColumnMenu
+          tableName={title}
+          mode={interaction.columnOverrides.get(id) ?? 'inherit'}
+          onModeChange={(mode) => interaction.setTableColumnMode(id, mode)}
+          disabled={interaction.busy}
+        />
         <button
           type="button"
           data-er-export-hidden
@@ -186,7 +196,7 @@ export function ErTableNode({ data, selected }: NodeProps<ErTableNodeType>) {
           })}
         </TooltipProvider>
       </div>
-      {table.columns.length > MAX_VISIBLE_ROWS && (
+      {columnDisplay.columns.length > MAX_VISIBLE_ROWS && (
         <button
           type="button"
           className="nodrag nopan relative flex h-[22px] w-full shrink-0 items-center justify-center gap-1 border-t theme-border text-[10px] theme-text-secondary"
@@ -206,8 +216,13 @@ export function ErTableNode({ data, selected }: NodeProps<ErTableNodeType>) {
           {expanded ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
           {expanded
             ? t(I18N_KEYS.EXPLORER.ER_DIAGRAM_COLLAPSE_COLUMNS)
-            : t(I18N_KEYS.EXPLORER.ER_DIAGRAM_EXPAND_COLUMNS, { count: hiddenCount })}
+            : t(I18N_KEYS.EXPLORER.ER_DIAGRAM_EXPAND_COLUMNS, { count: overflowCount })}
         </button>
+      )}
+      {columnDisplay.hiddenCount > 0 && (
+        <div className="flex h-[22px] shrink-0 items-center justify-center border-t theme-border text-[10px] theme-text-secondary">
+          {t(I18N_KEYS.EXPLORER.ER_DIAGRAM_HIDDEN_COLUMNS, { count: columnDisplay.hiddenCount })}
+        </div>
       )}
     </div>
   );
