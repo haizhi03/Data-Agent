@@ -77,4 +77,3 @@ describe('ER exploration metadata recovery', () => {
     expect(onAdded).toHaveBeenCalledTimes(1);
   });
 });
-
