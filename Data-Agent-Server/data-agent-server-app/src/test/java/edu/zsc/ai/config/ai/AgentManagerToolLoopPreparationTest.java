@@ -107,8 +107,7 @@ class AgentManagerToolLoopPreparationTest {
                                  ChatMemoryCompressor compressor,
                                  AgentToolConfig.ToolBundle bundle) {
         AgentToolConfig tools = mock(AgentToolConfig.class);
-        when(tools.resolveMainTools(any(), any())).thenReturn(List.of());
-        when(tools.buildToolBundle(any())).thenReturn(bundle);
+        when(tools.buildMainToolBundle(any(), any())).thenReturn(bundle);
         AgentSkillConfig skills = mock(AgentSkillConfig.class);
         when(skills.resolveAvailableSkills(any(), any())).thenReturn(List.of());
         SystemPromptManager prompts = mock(SystemPromptManager.class);

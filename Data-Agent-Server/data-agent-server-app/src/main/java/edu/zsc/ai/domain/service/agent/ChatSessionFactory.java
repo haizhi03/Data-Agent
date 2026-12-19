@@ -80,8 +80,7 @@ public class ChatSessionFactory {
             AgentModeEnum agentMode = AgentModeEnum.fromRequest(request.getAgentType());
             // Explain mode may bind a dedicated model; use it for the memory id and prompt context
             // so the session consistently refers to the model that actually answers.
-            ModelPurpose mainPurpose = agentMode == AgentModeEnum.EXPLAIN
-                    ? ModelPurpose.EXPLAIN : ModelPurpose.MAIN_CHAT;
+            ModelPurpose mainPurpose = ModelPurpose.forMainAgent(agentMode);
             String modelName = modelRun == null
                     ? resolveModel(request.getModel())
                     : modelRun.model(mainPurpose).modelConfigId();

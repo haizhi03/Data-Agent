@@ -70,8 +70,7 @@ class AgentManagerContextPreparationTest {
 
     private AgentManager manager(StreamingChatModel model, ChatMemoryCompressor compressor) {
         AgentToolConfig tools = mock(AgentToolConfig.class);
-        when(tools.resolveMainTools(any(), any())).thenReturn(List.of());
-        when(tools.buildToolBundle(any())).thenReturn(new AgentToolConfig.ToolBundle(Map.of(), Set.of()));
+        when(tools.buildMainToolBundle(any(), any())).thenReturn(new AgentToolConfig.ToolBundle(Map.of(), Set.of()));
         AgentSkillConfig skills = mock(AgentSkillConfig.class);
         when(skills.resolveAvailableSkills(any(), any())).thenReturn(List.of());
         SystemPromptManager prompts = mock(SystemPromptManager.class);

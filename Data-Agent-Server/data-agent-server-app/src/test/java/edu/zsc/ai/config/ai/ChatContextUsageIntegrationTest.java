@@ -16,6 +16,7 @@ import dev.langchain4j.model.output.TokenUsage;
 import dev.langchain4j.service.tool.ToolExecutor;
 import edu.zsc.ai.agent.memory.ChatMemoryCompressor;
 import edu.zsc.ai.agent.memory.context.ConservativeTokenEstimator;
+import edu.zsc.ai.agent.memory.context.ContextBudget;
 import edu.zsc.ai.agent.memory.context.RequestContextPreparer;
 import edu.zsc.ai.agent.tool.AgentToolTracker;
 import edu.zsc.ai.common.enums.ai.AgentModeEnum;
@@ -35,7 +36,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -44,8 +46,9 @@ import static org.mockito.Mockito.*;
 class ChatContextUsageIntegrationTest {
     @AfterEach void clearContext() { AgentRequestContext.clear(); }
 
-    @Test
-    void toolLoopReportsLatestContextAndSelectedWindowSeparatelyFromCumulativeUsage() throws Exception {
+    @ParameterizedTest
+    @EnumSource(value = AgentModeEnum.class, names = {"AGENT", "EXPLAIN"})
+    void toolLoopUsesAndReportsTheSelectedModelWindow(AgentModeEnum mode) throws Exception {
         List<ChatRequest> requests = new ArrayList<>();
         StreamingChatModel model = new StreamingChatModel() {
             @Override public void chat(ChatRequest request, StreamingChatResponseHandler handler) {
@@ -58,34 +61,43 @@ class ChatContextUsageIntegrationTest {
                         .finishReason(FinishReason.STOP).tokenUsage(new TokenUsage(50_000, 100)).build());
             }
         };
-        ResolvedModelConfig selected = mock(ResolvedModelConfig.class);
-        when(selected.maxContextTokens()).thenReturn(64_000);
-        ModelRunSnapshot run = new ModelRunSnapshot(Map.of(ModelPurpose.MAIN_CHAT, selected), 64);
+        ResolvedModelConfig main = mock(ResolvedModelConfig.class);
+        when(main.maxContextTokens()).thenReturn(64_000);
+        ResolvedModelConfig explain = mock(ResolvedModelConfig.class);
+        when(explain.maxContextTokens()).thenReturn(16_000);
+        boolean explainMode = mode == AgentModeEnum.EXPLAIN;
+        ModelPurpose purpose = explainMode ? ModelPurpose.EXPLAIN : ModelPurpose.MAIN_CHAT;
+        ResolvedModelConfig selected = explainMode ? explain : main;
+        ModelRunSnapshot run = new ModelRunSnapshot(Map.of(ModelPurpose.MAIN_CHAT, main, ModelPurpose.EXPLAIN, explain), 64);
         run.recordContextTokens(ModelPurpose.MEMORY_WRITER, 900_000);
-        AgentRequestContextInfo context = AgentRequestContextInfo.builder().modelRunSnapshot(run).build();
+        AgentRequestContextInfo context = AgentRequestContextInfo.builder()
+                .agentMode(mode.getCode()).modelRunSnapshot(run).build();
         AgentRequestContext.set(context);
 
         ToolSpecification tool = ToolSpecification.builder().name("echo")
                 .parameters(JsonObjectSchema.builder().build()).build();
         ToolExecutor executor = (request, memoryId) -> "tool evidence";
         AgentToolConfig tools = mock(AgentToolConfig.class);
-        when(tools.resolveMainTools(any(), any())).thenReturn(List.of());
-        when(tools.buildToolBundle(any())).thenReturn(new AgentToolConfig.ToolBundle(Map.of(tool, executor), Set.of()));
+        when(tools.buildMainToolBundle(any(), eq(mode)))
+                .thenReturn(new AgentToolConfig.ToolBundle(Map.of(tool, executor), Set.of()));
         AgentSkillConfig skills = mock(AgentSkillConfig.class);
         when(skills.resolveAvailableSkills(any(), any())).thenReturn(List.of());
         SystemPromptManager prompts = mock(SystemPromptManager.class);
         when(prompts.render(any())).thenReturn(new PromptRenderResult<>("system policy", Map.of(), 2, "test"));
         ModelRuntime runtime = mock(ModelRuntime.class);
+        when(runtime.enabled()).thenReturn(true);
+        when(runtime.streaming(purpose)).thenReturn(model);
         ChatMemoryCompressor compressor = mock(ChatMemoryCompressor.class);
         when(compressor.compressIfNeeded(anyLong(), anyString(), anyList())).thenAnswer(call -> call.getArgument(2));
         AiModelCatalog catalog = new AiModelCatalog(new AiModelProperties());
         catalog.initialize();
+        RequestContextPreparer preparer = spy(new RequestContextPreparer());
         AgentManager manager = new AgentManager(
                 id -> MessageWindowChatMemory.builder().id(id).maxMessages(20).build(), tools,
-                Map.of("selected", model), List.of(), skills, prompts, new TerminalToolResultPolicy(),
-                runtime, compressor, new RequestContextPreparer(), catalog, passthroughErQueryFocusInjector());
-        var agent = manager.reActAgentProvider().getAgent("selected", "zh", AgentModeEnum.AGENT.getCode()).agent();
-        ChatSession session = new ChatSession("selected", AgentModeEnum.AGENT, agent, "1:9:selected", "run",
+                Map.of(), List.of(), skills, prompts, new TerminalToolResultPolicy(),
+                runtime, compressor, preparer, catalog, passthroughErQueryFocusInjector());
+        var agent = manager.reActAgentProvider().getAgent("selected", "zh", mode.getCode()).agent();
+        ChatSession session = new ChatSession("selected", mode, agent, "1:9:selected", "run",
                 InvocationParameters.from(Map.of()), 9L, null, context);
         AtomicReference<ChatCompletedEvent> completed = new AtomicReference<>();
         ChatStreamBridge bridge = new ChatStreamBridge(new SseEmitterRegistry(), event -> {
@@ -95,6 +107,8 @@ class ChatContextUsageIntegrationTest {
         var blocks = bridge.bridge(session, new AgentToolTracker()).collectList().block(Duration.ofSeconds(5));
         assertNotNull(blocks);
         assertEquals(2, requests.size());
+        ContextBudget expectedBudget = ContextBudget.forModel(selected);
+        verify(preparer, times(2)).prepareDetailed(any(), eq(expectedBudget));
         var metadata = new ObjectMapper().readTree(blocks.stream().filter(block -> block.isDone())
                 .findFirst().orElseThrow().getData());
         var meter = new ConservativeTokenEstimator();
@@ -104,7 +118,7 @@ class ChatContextUsageIntegrationTest {
                 + meter.estimateMessage(AiMessage.from("finished"));
         assertEquals(100_200, metadata.path("totalTokens").asInt());
         assertEquals(expected, metadata.path("contextTokens").asInt());
-        assertEquals(64_000, metadata.path("maxContextTokens").asInt());
+        assertEquals(selected.maxContextTokens(), metadata.path("maxContextTokens").asInt());
         assertEquals(expected, completed.get().getContextTokens());
         assertTrue(metadata.path("contextTokensEstimated").asBoolean());
         assertEquals(900_000, run.contextTokens(ModelPurpose.MEMORY_WRITER));

@@ -53,9 +53,9 @@ public class AgentManager {
         return (modelName, language, agentMode) -> {
             AgentModeEnum mode = AgentModeEnum.fromRequest(agentMode);
             PromptEnum promptLanguage = resolveMainPrompt(language, mode);
+            ModelPurpose purpose = ModelPurpose.forMainAgent(mode);
             StreamingChatModel model = modelRuntime.enabled()
-                    ? modelRuntime.streaming(mode == AgentModeEnum.EXPLAIN
-                            ? ModelPurpose.EXPLAIN : ModelPurpose.MAIN_CHAT)
+                    ? modelRuntime.streaming(purpose)
                     : modelsByName.get(modelName);
             if (model == null) {
                 throw new IllegalArgumentException(
@@ -72,13 +72,15 @@ public class AgentManager {
                             .availableSkills(agentSkillConfig.resolveAvailableSkills(AgentTypeEnum.MAIN, mode))
                             .build())
                     .renderedPrompt();
-            return new PreparedReActAgent(buildMainAgent(model, modelName, mode, systemPrompt), systemPrompt, promptLanguage);
+            return new PreparedReActAgent(buildMainAgent(model, modelName, mode, purpose, systemPrompt),
+                    systemPrompt, promptLanguage);
         };
     }
 
     private ReActAgent buildMainAgent(StreamingChatModel model,
                                       String modelName,
                                       AgentModeEnum mode,
+                                      ModelPurpose purpose,
                                       String systemPrompt) {
         AgentToolConfig.ToolBundle toolBundle = agentToolConfig.buildMainToolBundle(agentTools, mode);
         StreamingChatModel effectiveModel = new TerminalToolAwareStreamingChatModel(
@@ -90,13 +92,13 @@ public class AgentManager {
                 .streamingChatModel(effectiveModel)
                 .systemMessage(systemPrompt)
                 .chatMemoryProvider(chatMemoryProvider)
-                .chatRequestTransformer((request, memoryId) -> prepareRequest(request, memoryId, modelName, modelRun))
+                .chatRequestTransformer((request, memoryId) -> prepareRequest(request, memoryId, modelName, modelRun, purpose))
                 .tools(toolBundle.executors(), toolBundle.immediateReturnToolNames())
                 .build();
     }
 
     private ChatRequest prepareRequest(ChatRequest request, Object memoryId, String fallbackModelName,
-                                       ModelRunSnapshot modelRun) {
+                                       ModelRunSnapshot modelRun, ModelPurpose purpose) {
         MemoryIdInfo idInfo = MemoryIdUtil.parse(memoryId);
         String modelName = idInfo == null || idInfo.modelName() == null ? fallbackModelName : idInfo.modelName();
         ChatRequest effective = request;
@@ -104,18 +106,20 @@ public class AgentManager {
             effective = request.toBuilder().messages(chatMemoryCompressor.compressIfNeeded(
                     idInfo.conversationId(), modelName, request.messages())).build();
         }
-        var budget = modelRun == null ? resolveBudget(modelName) : ContextBudget.forModel(modelRun.model(ModelPurpose.MAIN_CHAT));
+        var budget = modelRun == null
+                ? resolveBudget(modelName, purpose)
+                : ContextBudget.forModel(modelRun.model(purpose));
         var prepared = requestContextPreparer.prepareDetailed(effective, budget);
         if (modelRun != null) {
-            modelRun.recordContextTokens(ModelPurpose.MAIN_CHAT, prepared.inputTokens().tokens());
+            modelRun.recordContextTokens(purpose, prepared.inputTokens().tokens());
         }
         return prepared.request();
     }
 
-    private ContextBudget resolveBudget(String modelName) {
+    private ContextBudget resolveBudget(String modelName, ModelPurpose purpose) {
         var context = AgentRequestContext.snapshot();
         if (modelRuntime.enabled() && context != null && context.getModelRunSnapshot() != null) {
-            return ContextBudget.forModel(context.getModelRunSnapshot().model(ModelPurpose.MAIN_CHAT));
+            return ContextBudget.forModel(context.getModelRunSnapshot().model(purpose));
         }
         return ContextBudget.forLegacyModel(aiModelCatalog.resolve(modelName).getMaxContextTokens());
     }

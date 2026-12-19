@@ -12,6 +12,7 @@ import edu.zsc.ai.agent.memory.context.ContextBudget;
 import edu.zsc.ai.agent.memory.context.RecentHistorySelector;
 import edu.zsc.ai.agent.memory.context.ToolResultProjector;
 import edu.zsc.ai.common.constant.CompressionLogConstant;
+import edu.zsc.ai.common.enums.ai.AgentModeEnum;
 import edu.zsc.ai.config.ai.AiModelCatalog;
 import edu.zsc.ai.config.ai.model.ModelIntegrationException;
 import edu.zsc.ai.config.ai.model.ModelPurpose;
@@ -332,7 +333,7 @@ public class ChatMemoryCompressor {
     private ResolvedModelConfig currentMainModel() {
         AgentRequestContextInfo context = AgentRequestContext.snapshot();
         ModelRunSnapshot run = context == null ? null : context.getModelRunSnapshot();
-        return run == null ? null : run.model(ModelPurpose.MAIN_CHAT);
+        return run == null ? null : run.model(ModelPurpose.forMainAgent(AgentModeEnum.fromRequest(context.getAgentMode())));
     }
 
     private void ensureActive() {

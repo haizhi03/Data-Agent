@@ -215,7 +215,8 @@ public class ChatStreamBridge {
                     thinkingText.length(),
                     responseText,
                     thinkingText);
-            Integer contextTokens = modelRun == null ? null : modelRun.contextTokens(ModelPurpose.MAIN_CHAT);
+            ModelPurpose purpose = ModelPurpose.forMainAgent(session.agentMode());
+            Integer contextTokens = modelRun == null ? null : modelRun.contextTokens(purpose);
             if (contextTokens != null && response.aiMessage() != null
                     && (StringUtils.isNotEmpty(response.aiMessage().text()) || response.aiMessage().hasToolExecutionRequests())) {
                 contextTokens = (int) Math.min(Integer.MAX_VALUE, (long) contextTokens
@@ -226,7 +227,7 @@ public class ChatStreamBridge {
             if (contextTokens != null) {
                 metadata.put("contextTokens", contextTokens);
                 metadata.put("contextTokensEstimated", true);
-                metadata.put("maxContextTokens", modelRun.model(ModelPurpose.MAIN_CHAT).maxContextTokens());
+                metadata.put("maxContextTokens", modelRun.model(purpose).maxContextTokens());
             }
             if (modelRun != null) { metadata.put("runId", modelRun.runId()); metadata.put("status", "SUCCEEDED"); }
             sink.tryEmitNext(ChatResponseBlock.doneBlock(metadata));
