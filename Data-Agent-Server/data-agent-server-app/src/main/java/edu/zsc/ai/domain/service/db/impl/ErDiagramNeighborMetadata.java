@@ -92,7 +92,16 @@ final class ErDiagramNeighborMetadata implements Metadata {
     @Override
     public TableDetails table(TableId id) {
         try {
-            return cached(id, "erNeighborTable", () -> readTable(id));
+            return cached(id, "erNeighborTable", () -> {
+                TableDetails details = readTable(id);
+                if (details != null && details.incomplete()) {
+                    // Return useful columns without caching a transient metadata failure.
+                    throw new PartialTable(details);
+                }
+                return details;
+            });
+        } catch (PartialTable e) {
+            return e.details;
         } catch (RuntimeException e) {
             log.debug("ER neighborhood table metadata unavailable for connection {}", active.dbConnectionId(), e);
             return new TableDetails("", List.of(), true);
@@ -302,6 +311,14 @@ final class ErDiagramNeighborMetadata implements Metadata {
     }
 
     private record KeyIdentity(TableId from, TableId to, String name) {}
+
+    private static final class PartialTable extends RuntimeException {
+        private final TableDetails details;
+
+        private PartialTable(TableDetails details) {
+            this.details = details;
+        }
+    }
 
     private static final class PartialKeys extends RuntimeException {
         private final KeyBatch batch;

@@ -30,6 +30,8 @@ export interface ErTable extends ErTableRef {
   external?: boolean;
   comment: string;
   columns: ErColumn[];
+  /** Keep all fields visible while column or primary-key metadata is incomplete. */
+  metadataIncomplete?: boolean;
 }
 
 /**

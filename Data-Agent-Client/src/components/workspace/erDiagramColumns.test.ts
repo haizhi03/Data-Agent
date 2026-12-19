@@ -103,6 +103,14 @@ describe('ER diagram column modes', () => {
     expect(visibleColumns(target.columns, linked, new Set(), tableId(users), true).map(({ name }) => name)).not.toContain('name');
   });
 
+  it('keeps every field when primary-key metadata is incomplete', () => {
+    const model = { ...table('orders', ['order_key', 'notes']), metadataIncomplete: true };
+    expect(resolveVisibleColumns(model, 'compact', new Set(), new Set()))
+      .toEqual({ columns: model.columns, hiddenCount: 0 });
+    expect(resolveVisibleColumns({ ...model, metadataIncomplete: false }, 'compact', new Set(), new Set()))
+      .toEqual({ columns: [], hiddenCount: 2 });
+  });
+
   it('keeps stacked cards separate when several grow in the same mode change', () => {
     const tables = ['first', 'second', 'third'].map((name) => table(name, ['id', 'a', 'b', 'c', 'd']));
     const compact = new Map(tables.map((model) => [

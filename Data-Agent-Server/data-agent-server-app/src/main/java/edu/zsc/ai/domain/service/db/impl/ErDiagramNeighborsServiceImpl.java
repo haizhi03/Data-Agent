@@ -248,7 +248,7 @@ public class ErDiagramNeighborsServiceImpl implements ErDiagramNeighborsService 
                 TableDetails details = entry.getValue().details();
                 return ErTable.builder().name(id.name()).catalog(id.catalog()).schema(id.schema())
                         .external(!id.sameNamespace(seed)).comment(details.comment())
-                        .columns(details.columns()).build();
+                        .columns(details.columns()).metadataIncomplete(details.incomplete()).build();
             }).toList();
             return new ErDiagramNeighborsResponse(outputTables, List.copyOf(outputRelations), truncated, incomplete);
         }

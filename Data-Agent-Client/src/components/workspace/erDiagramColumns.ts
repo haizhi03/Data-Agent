@@ -38,7 +38,7 @@ export function resolveVisibleColumns(
   foreignKeys?: ReadonlySet<string> | null,
 ): ErColumnDisplay {
   // An empty set is verified metadata; missing metadata must not hide a possible FK.
-  if (mode === 'all' || !foreignKeys) return { columns: table.columns, hiddenCount: 0 };
+  if (mode === 'all' || table.metadataIncomplete || !foreignKeys) return { columns: table.columns, hiddenCount: 0 };
   const id = tableId(table);
   const columns = table.columns.filter((column) =>
     column.primaryKey || foreignKeys.has(column.name) || linked.has(columnKey(id, column.name)));

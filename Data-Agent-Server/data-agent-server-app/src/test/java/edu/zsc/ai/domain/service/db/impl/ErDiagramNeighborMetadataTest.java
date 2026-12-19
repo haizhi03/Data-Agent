@@ -69,6 +69,52 @@ class ErDiagramNeighborMetadataTest {
     }
 
     @Test
+    void partialPrimaryKeysAreRetriedImmediatelyAndOnlyHealthyMetadataIsCached() throws Exception {
+        var metadata = metadata(DbType.DM);
+        var seed = new TableId("Instance", "TEAM", "PARENT");
+        var jdbc = mock(DatabaseMetaData.class);
+        when(connection.getMetaData()).thenReturn(jdbc);
+        when(jdbc.getSearchStringEscape()).thenReturn("!");
+        when(jdbc.getTables(isNull(), eq("TEAM"), eq("PARENT"), any(String[].class))).thenAnswer(call -> {
+            var rows = mock(ResultSet.class);
+            when(rows.next()).thenReturn(true, false);
+            when(rows.getString("TABLE_SCHEM")).thenReturn("TEAM");
+            when(rows.getString("TABLE_NAME")).thenReturn("PARENT");
+            when(rows.getString("REMARKS")).thenReturn("");
+            return rows;
+        });
+        var primary = mock(ResultSet.class);
+        when(primary.next()).thenReturn(true, false);
+        when(primary.getString("TABLE_SCHEM")).thenReturn("TEAM");
+        when(primary.getString("TABLE_NAME")).thenReturn("PARENT");
+        when(primary.getString("COLUMN_NAME")).thenReturn("ID");
+        when(jdbc.getPrimaryKeys(null, "TEAM", "PARENT"))
+                .thenThrow(new SQLException("transient primary-key failure")).thenReturn(primary);
+        when(jdbc.getColumns(null, "TEAM", "PARENT", null)).thenAnswer(call -> {
+            var rows = mock(ResultSet.class);
+            when(rows.next()).thenReturn(true, false);
+            when(rows.getString("TABLE_SCHEM")).thenReturn("TEAM");
+            when(rows.getString("TABLE_NAME")).thenReturn("PARENT");
+            when(rows.getString("COLUMN_NAME")).thenReturn("ID");
+            when(rows.getString("TYPE_NAME")).thenReturn("INT");
+            return rows;
+        });
+
+        var partial = traverse(metadata, seed, Direction.BOTH, 0);
+        assertTrue(partial.metadataIncomplete());
+        assertTrue(partial.tables().get(0).isMetadataIncomplete());
+        assertFalse(partial.tables().get(0).getColumns().get(0).isPrimaryKey());
+
+        var recovered = traverse(metadata, seed, Direction.BOTH, 0);
+        assertFalse(recovered.metadataIncomplete());
+        assertFalse(recovered.tables().get(0).isMetadataIncomplete());
+        assertTrue(recovered.tables().get(0).getColumns().get(0).isPrimaryKey());
+        assertSame(metadata.table(seed), metadata.table(seed));
+        verify(jdbc, times(2)).getPrimaryKeys(null, "TEAM", "PARENT");
+        verify(jdbc, times(2)).getColumns(null, "TEAM", "PARENT", null);
+    }
+
+    @Test
     void dmInboundQueryKeepsColumnOrderAndDoesNotConflateCrossSchemaOwners() throws Exception {
         var metadata = metadata(DbType.DM);
         var query = mock(PreparedStatement.class);

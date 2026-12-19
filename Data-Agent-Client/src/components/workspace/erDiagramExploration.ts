@@ -25,7 +25,10 @@ export function mergeExplorationMetadata(graph: ErExplorationGraph, response: Er
   const relations = new Map(graph.relations);
   for (const table of response.tables) {
     const id = tableId(table);
-    if (tables.has(id)) continue;
+    const existing = tables.get(id);
+    // A successful retry can repair key metadata without replacing healthy cards
+    // or downgrading them after a later partial response.
+    if (existing && (!existing.metadataIncomplete || table.metadataIncomplete)) continue;
     // The API marks external tables relative to the expanded card, not the subgraph's original seed.
     const external = (table.catalog ?? '') !== (graph.origin.catalog ?? '') || (table.schema ?? '') !== (graph.origin.schema ?? '');
     tables.set(id, !!table.external === external ? table : { ...table, external });

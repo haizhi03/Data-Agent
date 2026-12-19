@@ -40,12 +40,18 @@ export function useErDiagramExploration(connectionId: number, seed: ErTableRef |
     inFlight.current = controller;
     setLoading(true);
     setFailed(false);
+    setNotice(null);
     tableService.loadErNeighbors(connectionId, {
       table: { catalog, schema, name }, depth: 0, direction: 'both',
-    }, controller.signal).then(({ tables }) => {
+    }, controller.signal).then((response) => {
       if (controller.signal.aborted) return;
+      const { tables, metadataIncomplete } = response;
       if (tables.length !== 1) throw new Error('Expected exactly one ER exploration seed');
-      setGraph(newExploration(tables[0]));
+      const table = metadataIncomplete ? { ...tables[0], metadataIncomplete: true } : tables[0];
+      setGraph((current) => current && tableId(current.origin) === tableId(table)
+        ? mergeExplorationMetadata(current, { ...response, tables: [table] })
+        : newExploration(table));
+      setNotice(metadataIncomplete ? 'incomplete' : null);
     }).catch(() => {
       if (!controller.signal.aborted) setFailed(true);
     }).finally(() => {
@@ -129,6 +135,7 @@ export function useErDiagramExploration(connectionId: number, seed: ErTableRef |
     retryInitial: () => setInitialRetry((current) => current + 1),
     retryExpansion: () => {
       if (lastRequest.current) void expand(lastRequest.current);
+      else setInitialRetry((current) => current + 1);
     },
   };
 }

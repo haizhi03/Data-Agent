@@ -41,6 +41,21 @@ const shopUsers = table('users');
 const accountUsers = table('users', 'accounts');
 
 describe('ER business subgraph', () => {
+  it('repairs partial table metadata on retry without losing scope or downgrading healthy tables', () => {
+    const partial = { ...orders, columns: [], metadataIncomplete: true };
+    const graph = includeExplorationTables(
+      mergeExplorationMetadata(newExploration(partial), response([items], [relation(items, orders)])),
+      [tableId(items)], tableId(orders),
+    );
+    const repaired = mergeExplorationMetadata(graph, response([orders], []));
+    expect(repaired.tables.get(tableId(orders))).toBe(orders);
+    expect(repaired.scope).toBe(graph.scope);
+    expect(repaired.relations).toEqual(graph.relations);
+    expect(repaired.anchorId).toBe(graph.anchorId);
+    const degraded = mergeExplorationMetadata(repaired, response([partial], [], { metadataIncomplete: true }));
+    expect(degraded.tables.get(tableId(orders))).toBe(orders);
+  });
+
   it('starts from the exact table and walks real directed foreign keys across scopes', () => {
     const graph = newExploration(orders);
     expect(projectExploration(graph).tables).toEqual([orders]);

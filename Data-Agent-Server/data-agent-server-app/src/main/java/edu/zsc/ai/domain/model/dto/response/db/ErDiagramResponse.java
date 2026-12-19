@@ -39,6 +39,8 @@ public class ErDiagramResponse {
         private boolean external;
         private String comment;
         private List<ErColumn> columns;
+        /** Column or primary-key metadata could not be read completely. */
+        private boolean metadataIncomplete;
     }
 
     @Data
