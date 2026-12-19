@@ -24,9 +24,10 @@ public class ExplainPlanSummary {
 
     private int temporaryTableCount;
 
-    private long maxEstimatedRows;
+    /** Null when the plan provides no row estimates. */
+    private Long maxEstimatedRows;
 
-    private long totalEstimatedRows;
+    private Long totalEstimatedRows;
 
     private List<String> usedIndexes;
 

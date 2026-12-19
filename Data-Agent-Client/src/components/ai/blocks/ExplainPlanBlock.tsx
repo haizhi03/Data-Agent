@@ -44,7 +44,6 @@ interface PlanPayload {
   risks?: PlanRisk[];
   truncated?: boolean;
   cached?: boolean;
-  analyze?: boolean;
   sqlPreview?: string;
   explainedAt?: string;
   expiresAt?: string;
@@ -76,7 +75,7 @@ function severityClass(severity?: string): string {  switch ((severity ?? '').to
 function buildPlanText(plan: PlanPayload): string {
   const lines: string[] = [];
   if (plan.sqlPreview) lines.push(`SQL: ${plan.sqlPreview}`);
-  const meta = [plan.dialect, plan.format, plan.analyze ? 'ANALYZE' : ''].filter(Boolean).join(' / ');
+  const meta = [plan.dialect, plan.format].filter(Boolean).join(' / ');
   if (meta) lines.push(`Meta: ${meta}`);
   if (plan.explainedAt) lines.push(`ExplainedAt: ${plan.explainedAt}`);
 
@@ -172,11 +171,6 @@ export function ExplainPlanBlock({ responseData }: { responseData: string }) {
         {plan.format && (
           <span className="rounded border theme-border px-1 text-[10px] theme-text-secondary">{plan.format}</span>
         )}
-        {plan.analyze && (
-          <span className="rounded border border-emerald-300 px-1 text-[10px] text-emerald-600">
-            {t(I18N_KEYS.AI.EXPLAIN_PLAN.ANALYZE)}
-          </span>
-        )}
         <span className="text-[10px] theme-text-secondary">
           {steps.length > 0
             ? t(I18N_KEYS.AI.EXPLAIN_PLAN.STEP_COUNT, { count: steps.length })
@@ -217,7 +211,7 @@ export function ExplainPlanBlock({ responseData }: { responseData: string }) {
               {t(I18N_KEYS.AI.EXPLAIN_PLAN.SUMMARY, {
                 steps: summary.stepCount ?? steps.length,
                 fullScans: summary.fullScanCount ?? 0,
-                maxRows: summary.maxEstimatedRows ?? 0,
+                maxRows: summary.maxEstimatedRows ?? '—',
               })}
             </div>
           )}

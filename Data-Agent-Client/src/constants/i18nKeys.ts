@@ -815,7 +815,6 @@ export const I18N_KEYS = {
       EXTRA: 'ai.explainPlan.extra',
       PLAN_TIME: 'ai.explainPlan.planTime',
       CACHE_EXPIRES: 'ai.explainPlan.cacheExpires',
-      ANALYZE: 'ai.explainPlan.analyze',
       COPY_PLAN: 'ai.explainPlan.copyPlan',
       COPIED: 'ai.explainPlan.copied',
       RISK_CODES: 'ai.explainPlan.riskCodes',

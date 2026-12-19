@@ -113,7 +113,7 @@ public class SqlTableDataImporter implements TableDataImporter {
     }
 
     List<String> splitSqlStatements(String script, boolean mysql) {
-        return SqlScriptSplitter.split(script, mysql);
+        return SqlScriptSplitter.splitForImport(script, mysql);
     }
 
     private String firstSqlWord(String sql) {

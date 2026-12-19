@@ -9,8 +9,8 @@ export interface PlanSummary {
   noIndexCount?: number;
   filesortCount?: number;
   temporaryTableCount?: number;
-  maxEstimatedRows?: number;
-  totalEstimatedRows?: number;
+  maxEstimatedRows?: number | null;
+  totalEstimatedRows?: number | null;
   usedIndexes?: string[];
   riskCount?: number;
 }

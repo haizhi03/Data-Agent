@@ -53,11 +53,11 @@ export function ComparePlanBlock({ responseData }: { responseData: string }) {
   const meta = verdictMeta(payload?.verdict);
   const VerdictIcon = meta.icon;
   const changes = payload?.changes ?? [];
-  const metricRow = (label: string, before?: number, after?: number) => (
+  const metricRow = (label: string, before?: number | null, after?: number | null) => (
     <div className="flex items-center justify-between gap-2 text-[11px]">
       <span className="theme-text-secondary">{label}</span>
       <span className="theme-text-primary">
-        {before ?? 0} <span className="theme-text-secondary">→</span> {after ?? 0}
+        {before ?? '—'} <span className="theme-text-secondary">→</span> {after ?? '—'}
       </span>
     </div>
   );

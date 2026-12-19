@@ -60,7 +60,7 @@ public class IndexAdvisorTool {
         }
 
         AgentExplainPlanResult plan = explainPlanService.explain(new ExplainPlanService.PlanRequest(
-                connectionId, databaseName, schemaName, sql, false, false,
+                connectionId, databaseName, schemaName, sql, false,
                 ExplainPlanFormat.JSON, ToolNameEnum.SUGGEST_INDEXES));
 
         ActiveConnectionRegistry.ActiveConnection active = ActiveConnectionRegistry

@@ -27,6 +27,7 @@ import edu.zsc.ai.domain.service.permission.PermissionRuleService;
 import edu.zsc.ai.domain.service.db.SqlExecutionService;
 import edu.zsc.ai.domain.service.db.impl.ActiveConnectionRegistry;
 import edu.zsc.ai.plugin.capability.SqlValidator;
+import edu.zsc.ai.plugin.model.sql.SqlType;
 import edu.zsc.ai.util.SqlScriptSplitter;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -75,14 +76,19 @@ public class ExecuteSqlTool {
         }
         // 单个元素里可能用分号串了多条语句（模型常见写法），按方言拆开再执行。
         boolean mysql = isMySqlConnection(connectionId);
-        sqls = splitStatements(sqls, mysql);
+        boolean explainMode = AgentModeEnum.EXPLAIN == AgentModeEnum.fromRequest(AgentRequestContext.getAgentMode());
+        sqls = splitStatements(sqls, mysql, explainMode);
         if (sqls.isEmpty()) {
             throw AgentToolExecuteException.preconditionFailed(
                     ToolNameEnum.EXECUTE_SELECT_SQL,
                     SqlToolMessageSupport.requireReadStatements(connectionId, databaseName, schemaName)
             );
         }
-        if (!allReadOnly(sqls, connectionId)) {
+        if (!allReadOnly(sqls, connectionId, explainMode)) {
+            if (explainMode) {
+                throw AgentToolExecuteException.scopeViolation(ToolNameEnum.EXECUTE_SELECT_SQL,
+                        "解释模式只允许直接执行只读 SELECT。请使用 explainPlan 获取执行计划。");
+            }
             throw AgentToolExecuteException.preconditionFailed(
                     ToolNameEnum.EXECUTE_SELECT_SQL,
                     SqlToolMessageSupport.requireReadOnlyStatements(connectionId, databaseName, schemaName)
@@ -90,7 +96,7 @@ public class ExecuteSqlTool {
         }
         // Explain 模式承诺“严格只读”：SELECT ... FOR UPDATE / INTO OUTFILE 等虽然被归为 SELECT，
         // 但会加锁或写服务器文件，必须在这里拦掉。
-        if (AgentModeEnum.EXPLAIN.getCode().equalsIgnoreCase(AgentRequestContext.getAgentMode())) {
+        if (explainMode) {
             ExplainModeReadOnlyGuard.assertAllowed(sqls, ToolNameEnum.EXECUTE_SELECT_SQL, mysql);
         }
         connectionAccessService.assertReadable(connectionId);
@@ -114,10 +120,12 @@ public class ExecuteSqlTool {
      * 一个数组元素里带分号时，MySQL 会把整串当单条语句发送并报 1064。
      * 这里按方言拆分，让模型无论“一条一个元素”还是“一段文本”都能正常执行。
      */
-    private List<String> splitStatements(List<String> sqls, boolean mysql) {
+    private List<String> splitStatements(List<String> sqls, boolean mysql, boolean explainMode) {
         List<String> normalized = new ArrayList<>();
         for (String sql : sqls) {
-            normalized.addAll(SqlScriptSplitter.split(sql, mysql));
+            normalized.addAll(explainMode
+                    ? ExplainModeReadOnlyGuard.splitStatements(sql, ToolNameEnum.EXECUTE_SELECT_SQL, mysql)
+                    : SqlScriptSplitter.split(sql, mysql));
         }
         return normalized;
     }
@@ -231,7 +239,7 @@ public class ExecuteSqlTool {
                 .build();
     }
 
-    private boolean allReadOnly(List<String> sqls, Long connectionId) {
+    private boolean allReadOnly(List<String> sqls, Long connectionId, boolean explainMode) {
         if (Objects.isNull(sqls) || sqls.isEmpty()) return false;
         String pluginId = ActiveConnectionRegistry.getAnyActiveConnection(connectionId)
                 .map(ActiveConnectionRegistry.ActiveConnection::pluginId)
@@ -242,7 +250,9 @@ public class ExecuteSqlTool {
         }
         return sqls.stream()
                 .map(validator::validate)
-                .allMatch(result -> result.valid() && result.sqlType().isReadOnly());
+                .allMatch(result -> result.valid() && (explainMode
+                        ? result.sqlType() == SqlType.SELECT
+                        : result.sqlType().isReadOnly()));
     }
 
     private void annotateSqlFailures(List<ExecuteSqlResponse> responses,

@@ -43,9 +43,6 @@ public class AgentExplainPlanResult {
     /** 命中后端缓存时为 true。 */
     private boolean cached;
 
-    /** 是否使用 EXPLAIN ANALYZE（真实执行只读查询）。 */
-    private boolean analyze;
-
     /** 被解释 SQL 的前 120 个字符，便于卡片与会话关联。 */
     private String sqlPreview;
 

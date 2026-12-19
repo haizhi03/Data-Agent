@@ -54,7 +54,7 @@ public final class ExplainPlanAnalyzer {
 
     public static AgentExplainPlanResult analyze(ExplainPlanFormat detectedFormat,
                                                  List<String> columns, List<List<Object>> rows,
-                                                 String dialect, boolean analyze,
+                                                 String dialect,
                                                  boolean truncated, String sqlPreview) {
         Normalized normalized = normalize(detectedFormat, columns, rows);
         ExplainPlanFormat format = normalized.format();
@@ -76,7 +76,6 @@ public final class ExplainPlanAnalyzer {
                 .risks(risks)
                 .truncated(truncated || stepsTruncated)
                 .cached(false)
-                .analyze(analyze)
                 .sqlPreview(sqlPreview)
                 .build();
     }

@@ -24,13 +24,16 @@ public final class PlanSummaryCalculator {
                 .count();
         int filesorts = (int) safeSteps.stream().filter(PlanStepPredicates::isFilesort).count();
         int temporaryTables = (int) safeSteps.stream().filter(PlanStepPredicates::isTemporaryTable).count();
-        long maxRows = safeSteps.stream()
-                .mapToLong(step -> step.getEstimatedRows() == null ? 0L : step.getEstimatedRows())
-                .max()
-                .orElse(0L);
-        long totalRows = safeSteps.stream()
-                .mapToLong(step -> step.getEstimatedRows() == null ? 0L : step.getEstimatedRows())
-                .reduce(0L, (left, right) -> left > Long.MAX_VALUE - right ? Long.MAX_VALUE : left + right);
+        Long maxRows = null;
+        Long totalRows = null;
+        for (ExplainPlanStep step : safeSteps) {
+            Long rows = step.getEstimatedRows();
+            if (rows != null) {
+                maxRows = maxRows == null ? rows : Math.max(maxRows, rows);
+                totalRows = totalRows == null ? rows
+                        : totalRows > Long.MAX_VALUE - rows ? Long.MAX_VALUE : totalRows + rows;
+            }
+        }
 
         Set<String> indexes = new LinkedHashSet<>();
         for (ExplainPlanStep step : safeSteps) {

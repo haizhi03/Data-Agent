@@ -2,6 +2,7 @@ package edu.zsc.ai.agent.guard;
 
 import edu.zsc.ai.agent.tool.error.AgentToolExecuteException;
 import edu.zsc.ai.common.enums.ai.ToolNameEnum;
+import edu.zsc.ai.util.SqlScriptSplitter;
 
 import java.util.List;
 import java.util.regex.Pattern;
@@ -48,6 +49,14 @@ public final class ExplainModeReadOnlyGuard {
     );
 
     private ExplainModeReadOnlyGuard() {
+    }
+
+    public static List<String> splitStatements(String sql, ToolNameEnum tool, boolean mysql) {
+        try {
+            return SqlScriptSplitter.splitReadOnly(sql, mysql);
+        } catch (IllegalArgumentException e) {
+            throw AgentToolExecuteException.scopeViolation(tool, "解释模式只接受不含 MySQL 可执行注释的语句。");
+        }
     }
 
     /**

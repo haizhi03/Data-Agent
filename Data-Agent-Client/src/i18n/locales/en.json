@@ -313,7 +313,6 @@
       "extra": "Extra",
       "planTime": "Planned at",
       "cacheExpires": "Cache valid until",
-      "analyze": "Actual run",
       "copyPlan": "Copy plan",
       "copied": "Copied",
       "riskCodes": {

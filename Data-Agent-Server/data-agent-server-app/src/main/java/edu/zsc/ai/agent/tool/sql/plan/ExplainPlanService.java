@@ -21,7 +21,6 @@ import edu.zsc.ai.plugin.capability.SqlValidator;
 import edu.zsc.ai.plugin.model.sql.SqlType;
 import edu.zsc.ai.plugin.model.sql.SqlValidationResult;
 import edu.zsc.ai.plugin.model.transaction.BatchMode;
-import edu.zsc.ai.util.SqlScriptSplitter;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
@@ -29,9 +28,7 @@ import org.springframework.stereotype.Service;
 
 import java.time.Instant;
 import java.util.List;
-import java.util.Locale;
 import java.util.Objects;
-import java.util.regex.Pattern;
 
 /**
  * 执行计划查询服务：连接/权限/单语句校验/缓存/执行/分析都在这里完成。
@@ -46,13 +43,7 @@ public class ExplainPlanService {
     static final int MAX_SQL_CHARS = 8 * 1024;
     /** EXPLAIN 本身很轻，但也要防止异常计划拖住连接。 */
     private static final int EXPLAIN_TIMEOUT_MS = 10_000;
-    /** EXPLAIN ANALYZE 会真实执行查询，给更宽但仍然有界的时间。 */
-    private static final int EXPLAIN_ANALYZE_TIMEOUT_MS = 30_000;
     private static final int SQL_PREVIEW_CHARS = 120;
-    private static final Pattern LEADING_TRIVIA = Pattern.compile(
-            "(?s)^\\s*(?:/\\*.*?\\*/\\s*|--[^\\n]*\\n\\s*)*");
-    private static final Pattern EXPLAIN_ANALYZE = Pattern.compile(
-            "(?is)^EXPLAIN\\s+(?:/\\*.*?\\*/\\s*)*ANALYZE\\b");
 
     private final SqlExecutionService sqlExecutionService;
     private final ConnectionAccessService connectionAccessService;
@@ -63,7 +54,6 @@ public class ExplainPlanService {
                               String databaseName,
                               String schemaName,
                               String sql,
-                              boolean analyze,
                               boolean refresh,
                               ExplainPlanFormat preferredFormat,
                               ToolNameEnum toolName) {
@@ -71,7 +61,7 @@ public class ExplainPlanService {
 
     public AgentExplainPlanResult explain(PlanRequest request) {
         ToolNameEnum tool = request.toolName();
-        String sql = normalizedSql(request.sql(), tool);
+        String input = normalizedSql(request.sql(), tool);
         Long connectionId = requireConnection(request.connectionId(), tool);
 
         connectionAccessService.assertReadable(connectionId);
@@ -83,38 +73,25 @@ public class ExplainPlanService {
                 .orElseThrow(() -> AgentToolExecuteException.preconditionFailed(tool,
                         "连接 " + connectionId + " 当前不可用，无法生成执行计划。请先确认连接已打开。"));
 
-        // EXPLAIN 串接在原始 SQL 前面执行；若输入里拼了多条语句，第二条可能绕过校验真正执行。
-        assertSingleStatement(sql, active.dbType(), tool);
-
-        SqlType sqlType = classify(sql, active.pluginId(), tool);
-        boolean alreadyExplain = sqlType == SqlType.EXPLAIN;
-        validateStatementType(sql, sqlType, alreadyExplain, request.analyze(), tool, isMySql(active.dbType()));
-
         ExplainPlanDialect dialect = ExplainPlanDialects.resolve(active.dbType(), active.pluginId());
-        if (request.analyze() && !dialect.supportsAnalyze()) {
-            throw AgentToolExecuteException.preconditionFailed(tool,
-                    "当前数据库类型 " + dialect.code() + " 不支持 EXPLAIN ANALYZE；请改用普通执行计划。");
-        }
-
-        String planSql = alreadyExplain
-                ? sql
-                : dialect.buildExplainSql(sql, request.analyze(), request.preferredFormat());
+        String sql = requireSingleStatement(input, dialect == MySqlExplainPlanDialect.INSTANCE, tool);
+        validateStatementType(classify(sql, active.pluginId(), tool), tool);
+        String planSql = dialect.buildExplainSql(sql, request.preferredFormat());
 
         if (!request.refresh()) {
-            var cached = explainPlanCache.get(dialect.code(), db, sql,
-                    request.analyze(), request.preferredFormat());
+            var cached = explainPlanCache.get(dialect.code(), db, sql, request.preferredFormat());
             if (cached.isPresent()) {
-                log.info("[ExplainPlan] cache hit, connectionId={}, dialect={}, analyze={}",
-                        connectionId, dialect.code(), request.analyze());
+                log.info("[ExplainPlan] cache hit, connectionId={}, dialect={}", connectionId, dialect.code());
                 return cached.get();
             }
         }
 
-        ExecuteSqlResponse response = execute(db, planSql, tool, request.analyze());
-        if (!response.isSuccess() && canFallbackFormat(request)) {
+        ExecuteSqlResponse response = execute(db, planSql, tool);
+        String defaultPlanSql = dialect.buildExplainSql(sql, null);
+        if (!response.isSuccess() && !planSql.equals(defaultPlanSql)) {
             log.info("[ExplainPlan] {} plan failed, falling back to default format: {}",
                     request.preferredFormat(), response.getErrorMessage());
-            response = execute(db, dialect.buildExplainSql(sql, false, null), tool, false);
+            response = execute(db, defaultPlanSql, tool);
         }
         if (!response.isSuccess()) {
             String error = StringUtils.defaultIfBlank(response.getErrorMessage(), "未知数据库错误");
@@ -131,7 +108,7 @@ public class ExplainPlanService {
         List<List<Object>> analysisRows = detected == ExplainPlanFormat.JSON ? rows : truncated.rows();
         AgentExplainPlanResult result = ExplainPlanAnalyzer.analyze(
                 detected, columns, analysisRows, StringUtils.defaultIfBlank(active.dbType(), dialect.code()),
-                request.analyze(), detected != ExplainPlanFormat.JSON && truncated.truncated(),
+                detected != ExplainPlanFormat.JSON && truncated.truncated(),
                 PlanNormalizerSupport.truncate(sql, SQL_PREVIEW_CHARS));
         if (detected == ExplainPlanFormat.JSON) {
             if (result.getFormat() == ExplainPlanFormat.JSON) {
@@ -146,7 +123,7 @@ public class ExplainPlanService {
         Instant now = Instant.now();
         result.setExplainedAt(now.toString());
         result.setExpiresAt(now.plus(ExplainPlanCache.ttl()).toString());
-        explainPlanCache.put(dialect.code(), db, sql, request.analyze(), request.preferredFormat(), result);
+        explainPlanCache.put(dialect.code(), db, sql, request.preferredFormat(), result);
 
         log.info("[ExplainPlan] done, connectionId={}, dialect={}, format={}, steps={}, risks={}",
                 connectionId, dialect.code(), result.getFormat(),
@@ -155,43 +132,18 @@ public class ExplainPlanService {
         return result;
     }
 
-    private void validateStatementType(String sql, SqlType sqlType, boolean alreadyExplain,
-                                       boolean analyze, ToolNameEnum tool, boolean mysql) {
-        if (alreadyExplain) {
-            if (containsExplainAnalyze(sql) || analyze) {
-                throw AgentToolExecuteException.preconditionFailed(tool,
-                        "请传入原始 SELECT，由系统生成 EXPLAIN/EXPLAIN ANALYZE，不要自己拼接 EXPLAIN。"
-                                + "需要 EXPLAIN ANALYZE 时，请把 analyze 设为 true。");
-            }
-            return;
-        }
-        if (analyze) {
-            if (sqlType != SqlType.SELECT) {
-                throw AgentToolExecuteException.preconditionFailed(tool,
-                        "EXPLAIN ANALYZE 只接受 SELECT（只读）语句，当前语句类型为 " + sqlType + "。");
-            }
-            ExplainModeReadOnlyGuard.assertAllowed(List.of(sql), tool, mysql);
-            return;
-        }
+    private void validateStatementType(SqlType sqlType, ToolNameEnum tool) {
         if (sqlType != SqlType.SELECT && sqlType != SqlType.INSERT && sqlType != SqlType.UPDATE
                 && sqlType != SqlType.DELETE && sqlType != SqlType.MERGE) {
             throw AgentToolExecuteException.preconditionFailed(tool,
-                    tool.getToolName() + " 只接受 SELECT/INSERT/UPDATE/DELETE/MERGE 或 EXPLAIN 语句，当前语句类型为 "
-                            + sqlType + "。DDL 不在解释模式的范围内。");
+                    tool.getToolName() + " 只接受原始 SELECT/INSERT/UPDATE/DELETE/MERGE，由系统生成普通执行计划。"
+                            + "当前语句类型为 " + sqlType + "。");
         }
     }
 
-    private boolean canFallbackFormat(PlanRequest request) {
-        return !request.analyze()
-                && (request.preferredFormat() == ExplainPlanFormat.JSON
-                || request.preferredFormat() == ExplainPlanFormat.TREE);
-    }
-
-    private ExecuteSqlResponse execute(DbContext db, String planSql, ToolNameEnum tool, boolean analyze) {
+    private ExecuteSqlResponse execute(DbContext db, String planSql, ToolNameEnum tool) {
         try {
-            // EXPLAIN ANALYZE really runs the query, so give it a wider but still bounded budget.
-            SqlExecutionOptions options = new SqlExecutionOptions(
-                    analyze ? EXPLAIN_ANALYZE_TIMEOUT_MS : EXPLAIN_TIMEOUT_MS, null, null);
+            SqlExecutionOptions options = new SqlExecutionOptions(EXPLAIN_TIMEOUT_MS, null, null);
             List<ExecuteSqlResponse> responses = sqlExecutionService.executeBatchSql(
                     db, List.of(planSql), BatchMode.STEPWISE, options);
             ExecuteSqlResponse response = responses == null || responses.isEmpty() ? null : responses.get(0);
@@ -223,20 +175,16 @@ public class ExplainPlanService {
     }
 
     /** 执行计划工具一次只处理一条语句：多语句既无法正确 EXPLAIN，也可能在串接后被执行。 */
-    private static void assertSingleStatement(String sql, String dbType, ToolNameEnum tool) {
-        List<String> statements = SqlScriptSplitter.split(sql, isMySql(dbType));
+    private static String requireSingleStatement(String sql, boolean mysql, ToolNameEnum tool) {
+        List<String> statements = ExplainModeReadOnlyGuard.splitStatements(sql, tool, mysql);
         if (statements.size() == 1) {
-            return;
+            return statements.get(0);
         }
         String reason = statements.isEmpty()
                 ? "没有识别到可分析的 SQL 语句。"
                 : "当前包含 " + statements.size() + " 条语句。";
         throw AgentToolExecuteException.preconditionFailed(tool,
                 tool.getToolName() + " 一次只能分析一条 SQL，" + reason + "请只传入目标语句后重试。");
-    }
-
-    private static boolean isMySql(String dbType) {
-        return dbType != null && dbType.toLowerCase(Locale.ROOT).contains("mysql");
     }
 
     private SqlType classify(String sql, String pluginId, ToolNameEnum tool) {
@@ -255,7 +203,7 @@ public class ExplainPlanService {
             throw AgentToolExecuteException.preconditionFailed(tool,
                     tool.getToolName() + " 需要一条待分析的 SQL。请传入原始 SELECT/UPDATE 等语句后重试。");
         }
-        String normalized = stripTrailingSemicolon(sql.trim());
+        String normalized = sql.trim();
         if (normalized.length() > MAX_SQL_CHARS) {
             throw AgentToolExecuteException.preconditionFailed(tool,
                     tool.getToolName() + " 只处理 8KB 以内的 SQL。请只传入核心片段（SELECT/WHERE/JOIN/ORDER BY）后重试。");
@@ -268,11 +216,6 @@ public class ExplainPlanService {
             throw AgentToolExecuteException.preconditionFailed(tool, "必须提供当前会话范围内的 connectionId。");
         }
         return connectionId;
-    }
-
-    private static boolean containsExplainAnalyze(String sql) {
-        String withoutLeadingTrivia = LEADING_TRIVIA.matcher(sql).replaceFirst("");
-        return EXPLAIN_ANALYZE.matcher(withoutLeadingTrivia).find();
     }
 
     private static List<String> resolveColumns(ExecuteSqlResponse response) {
@@ -294,11 +237,4 @@ public class ExplainPlanService {
         return response.getRows() == null ? List.of() : response.getRows();
     }
 
-    private static String stripTrailingSemicolon(String sql) {
-        String value = sql;
-        while (value.endsWith(";")) {
-            value = value.substring(0, value.length() - 1).trim();
-        }
-        return value;
-    }
 }

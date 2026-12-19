@@ -4,78 +4,108 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Splits a SQL script into statements on semicolons that sit outside quotes and comments.
- * MySQL string literals additionally honor backslash escapes.
+ * Splits SQL at statement boundaries while preserving the text sent to the database.
  */
 public final class SqlScriptSplitter {
+
+    private enum Mode {
+        QUERY, READ_ONLY, IMPORT
+    }
 
     private SqlScriptSplitter() {
     }
 
     public static List<String> split(String script, boolean mysql) {
+        return split(script, mysql, Mode.QUERY);
+    }
+
+    public static List<String> splitReadOnly(String script, boolean mysql) {
+        return split(script, mysql, Mode.READ_ONLY);
+    }
+
+    /** Import checks the first SQL word and has historically discarded comments. */
+    public static List<String> splitForImport(String script, boolean mysql) {
+        return split(script, mysql, Mode.IMPORT);
+    }
+
+    private static List<String> split(String script, boolean mysql, Mode mode) {
         List<String> statements = new ArrayList<>();
         if (script == null || script.isBlank()) {
             return statements;
         }
         StringBuilder current = new StringBuilder();
-        int n = script.length();
+        boolean preserveComments = mode != Mode.IMPORT;
+        int length = script.length();
+        boolean hasSql = false;
         int i = 0;
-        while (i < n) {
+        while (i < length) {
             char c = script.charAt(i);
-            boolean dashComment = c == '-' && i + 1 < n && script.charAt(i + 1) == '-'
-                    && (!mysql || i + 2 >= n || Character.isWhitespace(script.charAt(i + 2)));
-            if (dashComment) {
-                // Line comment: skip up to (not including) the line break.
-                while (i < n && script.charAt(i) != '\n') {
-                    i++;
+            boolean dashComment = script.startsWith("--", i)
+                    && ((!mysql && preserveComments) || isCommentDelimiter(script, i + 2));
+            if (dashComment || (c == '#' && (mysql || !preserveComments))) {
+                int end = i + 1;
+                while (end < length && script.charAt(end) != '\n' && script.charAt(end) != '\r') {
+                    end++;
                 }
-            } else if (mysql && c == '#') {
-                while (i < n && script.charAt(i) != '\n') {
-                    i++;
+                if (preserveComments) {
+                    current.append(script, i, end);
                 }
-            } else if (c == '/' && i + 1 < n && script.charAt(i + 1) == '*') {
-                // Block comment: replace with a space to keep tokens separated.
-                current.append(' ');
+                i = end;
+            } else if (script.startsWith("/*", i)) {
                 int end = script.indexOf("*/", i + 2);
-                i = end < 0 ? n : end + 2;
-            } else if (c == '\'' || c == '"' || c == '`') {
-                // Quoted string or identifier: copy verbatim honoring escapes.
-                current.append(c);
-                i++;
-                while (i < n) {
-                    char ch = script.charAt(i);
-                    current.append(ch);
-                    i++;
-                    if (mysql && ch == '\\' && i < n) {
-                        current.append(script.charAt(i));
-                        i++;
-                        continue;
-                    }
-                    if (ch == c) {
-                        if (i + 1 < n && script.charAt(i + 1) == c) {
-                            current.append(c);
-                            i++;
-                            continue;
-                        }
-                        break;
-                    }
+                end = end < 0 ? length : end + 2;
+                boolean executableComment = mysql && script.startsWith("/*!", i);
+                if (executableComment && mode == Mode.READ_ONLY) {
+                    throw new IllegalArgumentException("MySQL executable comments are unsupported in read-only SQL");
                 }
+                if (preserveComments) {
+                    current.append(script, i, end);
+                    hasSql |= executableComment;
+                } else {
+                    current.append(' ');
+                }
+                i = end;
+            } else if (c == '\'' || c == '"' || c == '`') {
+                int end = quotedEnd(script, i + 1, c, mysql);
+                current.append(script, i, end);
+                hasSql = true;
+                i = end;
             } else if (c == ';') {
-                String stmt = current.toString().trim();
-                if (!stmt.isEmpty()) {
-                    statements.add(stmt);
+                if (hasSql) {
+                    statements.add(current.toString().trim());
                 }
                 current.setLength(0);
+                hasSql = false;
                 i++;
             } else {
                 current.append(c);
+                hasSql |= !Character.isWhitespace(c);
                 i++;
             }
         }
-        String tail = current.toString().trim();
-        if (!tail.isEmpty()) {
-            statements.add(tail);
+        if (hasSql) {
+            statements.add(current.toString().trim());
         }
         return statements;
+    }
+
+    private static boolean isCommentDelimiter(String script, int index) {
+        return index >= script.length() || Character.isWhitespace(script.charAt(index))
+                || Character.isISOControl(script.charAt(index));
+    }
+
+    private static int quotedEnd(String script, int index, char quote, boolean mysql) {
+        while (index < script.length()) {
+            char current = script.charAt(index++);
+            if (mysql && current == '\\' && index < script.length()) {
+                index++;
+            } else if (current == quote) {
+                if (index >= script.length() || script.charAt(index) != quote) {
+                    break;
+                }
+                index++;
+            }
+        }
+        return index;
     }
 }

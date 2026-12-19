@@ -34,27 +34,38 @@ public final class ExplainPlanComparator {
         List<ExplainPlanRisk> beforeRisks = safe(before.getRisks());
         List<ExplainPlanRisk> afterRisks = safe(after.getRisks());
         List<String> changes = new ArrayList<>();
+        List<ExplainPlanStep> beforeSteps = safeSteps(before.getSteps());
+        List<ExplainPlanStep> afterSteps = safeSteps(after.getSteps());
+        Long beforeRows = beforeSummary.getMaxEstimatedRows();
+        Long afterRows = afterSummary.getMaxEstimatedRows();
+        boolean comparable = !before.isTruncated() && !after.isTruncated()
+                && hasRecognizedSteps(beforeSteps) && hasRecognizedSteps(afterSteps)
+                && (beforeRows == null) == (afterRows == null);
+        String verdict = "INCONCLUSIVE";
+        String message = "执行计划缺少可比较的数据，无法判断改写效果。";
+        if (comparable) {
+            compareSteps(beforeSteps, afterSteps, changes);
+            if (beforeRows != null && afterRows != null) {
+                compareMetric("最大预估行数", beforeRows, afterRows, changes);
+            }
+            compareMetric("全表扫描节点", beforeSummary.getFullScanCount(), afterSummary.getFullScanCount(), changes);
+            compareMetric("filesort 节点", beforeSummary.getFilesortCount(), afterSummary.getFilesortCount(), changes);
+            compareMetric("临时表节点", beforeSummary.getTemporaryTableCount(), afterSummary.getTemporaryTableCount(), changes);
+            compareRisks(beforeRisks, afterRisks, changes);
 
-        compareSteps(safeSteps(before.getSteps()), safeSteps(after.getSteps()), changes);
-        compareMetric("最大预估行数", beforeSummary.getMaxEstimatedRows(),
-                afterSummary.getMaxEstimatedRows(), changes);
-        compareMetric("全表扫描节点", beforeSummary.getFullScanCount(),
-                afterSummary.getFullScanCount(), changes);
-        compareMetric("filesort 节点", beforeSummary.getFilesortCount(),
-                afterSummary.getFilesortCount(), changes);
-        compareMetric("临时表节点", beforeSummary.getTemporaryTableCount(),
-                afterSummary.getTemporaryTableCount(), changes);
-        compareRisks(beforeRisks, afterRisks, changes);
-
-        boolean improved = isImproved(beforeSummary, afterSummary, beforeRisks, afterRisks);
-        boolean regressed = isRegressed(beforeSummary, afterSummary, beforeRisks, afterRisks);
-        String verdict = improved && regressed
-                ? "INCONCLUSIVE"
-                : improved ? "IMPROVED" : regressed ? "REGRESSED" : "UNCHANGED";
+            boolean improved = isImproved(beforeSummary, afterSummary, beforeRisks, afterRisks);
+            boolean regressed = isRegressed(beforeSummary, afterSummary, beforeRisks, afterRisks);
+            verdict = improved && regressed
+                    ? "INCONCLUSIVE"
+                    : improved ? "IMPROVED" : regressed ? "REGRESSED" : "UNCHANGED";
+            message = message(verdict);
+        } else {
+            changes.add(message);
+        }
 
         return ExplainPlanComparison.builder()
                 .success(true)
-                .message(message(verdict))
+                .message(message)
                 .dialect(before.getDialect())
                 .verdict(verdict)
                 .beforeSummary(beforeSummary)
@@ -64,6 +75,11 @@ public final class ExplainPlanComparator {
                 .changes(List.copyOf(changes))
                 .comparedAt(Instant.now().toString())
                 .build();
+    }
+
+    private static boolean hasRecognizedSteps(List<ExplainPlanStep> steps) {
+        return steps.stream().anyMatch(step -> step != null && StringUtils.isNotBlank(step.getAccessType())
+                && !"TEXT".equalsIgnoreCase(step.getAccessType()));
     }
 
     private static void compareSteps(List<ExplainPlanStep> before, List<ExplainPlanStep> after,
@@ -154,12 +170,12 @@ public final class ExplainPlanComparator {
                 || afterRisks.size() > beforeRisks.size();
     }
 
-    private static boolean ratioImproved(long before, long after) {
-        return before > 0 && after < before * 0.8;
+    private static boolean ratioImproved(Long before, Long after) {
+        return before != null && after != null && after < before * 0.8;
     }
 
-    private static boolean ratioRegressed(long before, long after) {
-        return before > 0 && after > before * 1.2;
+    private static boolean ratioRegressed(Long before, Long after) {
+        return before != null && after != null && after > before * 1.2;
     }
 
     private static String message(String verdict) {

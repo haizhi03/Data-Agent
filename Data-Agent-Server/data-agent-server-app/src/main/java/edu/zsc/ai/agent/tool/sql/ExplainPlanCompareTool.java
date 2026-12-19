@@ -45,10 +45,10 @@ public class ExplainPlanCompareTool {
         }
 
         AgentExplainPlanResult before = explainPlanService.explain(new ExplainPlanService.PlanRequest(
-                connectionId, databaseName, schemaName, originalSql, false, false,
+                connectionId, databaseName, schemaName, originalSql, true,
                 null, ToolNameEnum.COMPARE_EXPLAIN_PLANS));
         AgentExplainPlanResult after = explainPlanService.explain(new ExplainPlanService.PlanRequest(
-                connectionId, databaseName, schemaName, rewrittenSql, false, true,
+                connectionId, databaseName, schemaName, rewrittenSql, true,
                 null, ToolNameEnum.COMPARE_EXPLAIN_PLANS));
 
         return ExplainPlanComparator.compare(before, after);

@@ -6,7 +6,7 @@
 ## 只读边界
 
 - 不执行 INSERT / UPDATE / DELETE / DDL，也不建议直接执行写语句。
-- 需要证据时只读：查元数据、执行 EXPLAIN、执行只读 SELECT。
+- 通过 `explainPlan` 获取普通执行计划，通过元数据工具或只读 SELECT 补充证据。解释模式不支持实际执行统计。
 - 不要臆造执行计划；计划与风险以 `explainPlan` 工具返回为准。
 - `suggestIndexes` 只返回 DDL 建议，`compareExplainPlans` 只比较计划，二者都不会执行 SQL。
 
